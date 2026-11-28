@@ -120,6 +120,12 @@
 | GET | `/audit/tasks/{id}` | 详情（`snapshot` 为 JSON 字符串） |
 | POST | `/audit/tasks/{id}/approve` | `{reason?}` |
 | POST | `/audit/tasks/{id}/reject` | `{reason}`（必填） |
+| POST | `/audit/tasks/{id}/patrol-reject` | 巡审拒绝 `{reason}`：只能对审核通过的任务发起，生成巡审任务与巡审结果，回写后物料下线 |
+| GET | `/audit/results` | 审核结果（审核系统产出，最近 100 条），`completed=0` 表示尚未回写 |
+
+审核结果回写方式由 `phoebe.audit.writeback-mode` 控制：`SYNC`（默认）审核后立即回写；`TASK` 与原项目一致，需执行 `auditNotifyTask`（巡审结果执行 `auditNotifyTask PATROL`）。
+
+计划接口：新建计划请求可带 `planType`（CPC/CPM/CPT，默认 CPC，创建后不可改）；计划返回包含 `planType`、`frontStatus`（VALID/INVALID）、`frontReasons`、`frontRefreshTime`。
 
 ## 模拟投放
 | 方法 | 路径 | 说明 |

@@ -52,6 +52,8 @@ phoebe:
   seed-demo-stats: true
   audit:
     auto-approve: false
+    # SYNC：审核后立即回写（默认）；TASK：与原项目一致，由定时任务 auditNotifyTask 回写
+    writeback-mode: SYNC
   # 业务规则（来源与证据等级见 PhoebeRules.java 与 docs/03-差异与不确定性清单.md）
   rules:
     max-plans-per-account: 100

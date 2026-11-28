@@ -16,6 +16,7 @@ import com.rebuild.phoebe.domain.repository.PlanRepository;
 import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.repository.SubscribeWordRepository;
 import com.rebuild.phoebe.domain.repository.UnitRepository;
+import com.rebuild.phoebe.domain.service.frontchain.PlanFrontChainPublisher;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,6 +41,7 @@ public class UnitService {
     private final PhoebeRules rules;
     private final Guard guard;
     private final OpLogService opLog;
+    private final PlanFrontChainPublisher planFrontChainPublisher;
 
     public List<UnitView> listByPlan(Long planId) {
         guard.plan(planId);
@@ -104,6 +106,7 @@ public class UnitService {
             replaceWords(u, req.getSubscribeWords());
         }
         opLog.log(u.getAccountId(), "UNIT", u.getId(), "CREATE", req);
+        planFrontChainPublisher.publish(u.getAccountId(), u.getPlanId());
         return u;
     }
 
@@ -127,17 +130,20 @@ public class UnitService {
         if (dup > 0) {
             throw BizException.badRequest("同一计划下单元名称已存在");
         }
-        checkBid(req.getBid(), rules);
+        Plan plan = planRepository.findById(u.getPlanId()).orElse(null);
+        checkBid(req.getBid(), rules, plan == null ? null : plan.getPlanType());
         u.setName(name);
         u.setBid(req.getBid());
     }
 
-    static void checkBid(BigDecimal bid, PhoebeRules rules) {
+    static void checkBid(BigDecimal bid, PhoebeRules rules, com.rebuild.phoebe.domain.enums.PlanType planType) {
         if (bid == null) {
             return;
         }
-        if (bid.compareTo(rules.getBidMin()) < 0 || bid.compareTo(rules.getBidMax()) > 0) {
-            throw BizException.badRequest("出价需在 " + rules.getBidMin() + "~" + rules.getBidMax() + " 元之间");
+        BigDecimal min = rules.bidMinOf(planType);
+        if (bid.compareTo(min) < 0 || bid.compareTo(rules.getBidMax()) > 0) {
+            throw BizException.badRequest("出价需在 " + min + "~" + rules.getBidMax() + " 元之间"
+                    + (planType == com.rebuild.phoebe.domain.enums.PlanType.CPM ? "（CPM 为千次展现价）" : ""));
         }
     }
 
@@ -175,6 +181,7 @@ public class UnitService {
         u.setStatus(status);
         u = unitRepository.save(u);
         opLog.log(u.getAccountId(), "UNIT", id, status == RunStatus.ACTIVE ? "ENABLE" : "PAUSE", null);
+        planFrontChainPublisher.publish(u.getAccountId(), u.getPlanId());
         return u;
     }
 
@@ -186,5 +193,6 @@ public class UnitService {
         wordRepository.deleteByUnitId(id);
         unitRepository.delete(u);
         opLog.log(u.getAccountId(), "UNIT", id, "DELETE", u.getName());
+        planFrontChainPublisher.publish(u.getAccountId(), u.getPlanId());
     }
 }

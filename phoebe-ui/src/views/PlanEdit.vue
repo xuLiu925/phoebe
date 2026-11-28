@@ -7,6 +7,14 @@
           <el-input v-model="f.name" placeholder="推广计划名称" maxlength="30" style="width:280px" />
           <span class="hint">不能超过30个字符</span>
         </el-form-item>
+        <el-form-item label="计划类型：" required>
+          <el-radio-group v-model="f.planType" :disabled="!!id">
+            <el-radio value="CPC">CPC（按点击）</el-radio>
+            <el-radio value="CPM">CPM（按千次展现）</el-radio>
+            <el-radio value="CPT">CPT（包词包时段）</el-radio>
+          </el-radio-group>
+          <span class="hint">创建后不能修改。CPM 最低出价为千次展现价；CPT 计划只通过 CPT 订单展现，不参与 CPC 竞价</span>
+        </el-form-item>
         <el-form-item label="推广计划预算：" required>
           <el-radio-group v-model="unlimited">
             <el-radio :value="true">不限预算</el-radio>
@@ -79,7 +87,7 @@ import ScheduleGrid from '../components/ScheduleGrid.vue'
 const route = useRoute()
 const router = useRouter()
 const id = route.params.id
-const f = reactive({ name: '', budget: 300, mobileBidRatio: 1, regions: [], mobilePhone: '' })
+const f = reactive({ name: '', budget: 300, mobileBidRatio: 1, regions: [], mobilePhone: '', planType: 'CPC' })
 const unlimited = ref(true)
 const allRegion = ref(true)
 const allTime = ref(true)
@@ -90,7 +98,7 @@ const ipText = ref('')
 onMounted(async () => {
   if (!id) return
   const { plan: p } = await http.get(`/plans/${id}`)
-  Object.assign(f, { name: p.name, budget: p.budget ?? 300, mobileBidRatio: p.mobileBidRatio, regions: p.regions ? p.regions.split(',') : [], mobilePhone: p.mobilePhone || '' })
+  Object.assign(f, { planType: p.planType || 'CPC', name: p.name, budget: p.budget ?? 300, mobileBidRatio: p.mobileBidRatio, regions: p.regions ? p.regions.split(',') : [], mobilePhone: p.mobilePhone || '' })
   unlimited.value = p.budget == null
   allRegion.value = !p.regions
   allTime.value = !p.schedule

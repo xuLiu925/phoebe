@@ -37,6 +37,13 @@ public class Plan extends BaseEntity {
     private String excludedIps;
     @Enumerated(EnumType.STRING)
     private RunStatus status;
+    /** 计划类型 CPC / CPM / CPT，创建后不能修改。 */
+    @Enumerated(EnumType.STRING)
+    private com.rebuild.phoebe.domain.enums.PlanType planType;
+    /** 前链状态 VALID / INVALID（物料链路是否完整），由前链刷新事件异步写入。 */
+    private String frontStatus;
+    private String frontReasons;
+    private java.time.LocalDateTime frontRefreshTime;
     /** 逻辑删除标记：0 正常，1 已删除（删除走 @SQLDelete，查询由 @SQLRestriction 过滤）。 */
     private Integer deleted = 0;
 }

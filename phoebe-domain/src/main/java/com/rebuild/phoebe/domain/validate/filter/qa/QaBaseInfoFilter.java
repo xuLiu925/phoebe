@@ -149,20 +149,22 @@ public class QaBaseInfoFilter extends AbstractCheckFilter<QaBizObject> {
     }
 
     private boolean checkWisePrice(CheckResult<QaBizObject> checkResult, Long planId, BigDecimal price) {
-        if (price.compareTo(rules.getBidMin()) < 0 || price.compareTo(rules.getBidMax()) > 0) {
+        Plan plan = planId == null ? null : planRepository.findById(planId).orElse(null);
+        // CPM 计划最低出价不同
+        BigDecimal minPrice = rules.bidMinOf(plan == null ? null : plan.getPlanType());
+        if (price.compareTo(minPrice) < 0 || price.compareTo(rules.getBidMax()) > 0) {
             checkResult.setError(BizError.getBizError(ErrorCode.IDEA_BID_RANGE_ERROR,
-                    "出价需在 " + rules.getBidMin() + "~" + rules.getBidMax() + " 元之间"));
+                    "出价需在 " + minPrice + "~" + rules.getBidMax() + " 元之间"));
             return false;
         }
-        Plan plan = planId == null ? null : planRepository.findById(planId).orElse(null);
         if (plan == null || plan.getMobileBidRatio() == null) {
             return true;
         }
         BigDecimal wisePrice = price.multiply(plan.getMobileBidRatio());
-        if (wisePrice.compareTo(rules.getBidMin()) < 0 || wisePrice.compareTo(rules.getBidMax()) > 0) {
+        if (wisePrice.compareTo(minPrice) < 0 || wisePrice.compareTo(rules.getBidMax()) > 0) {
             checkResult.setError(BizError.getBizError(ErrorCode.IDEA_WISE_BID_CHECK_FAIL,
                     String.format("出价 %s × 移动出价比例 %s = %s，超出 %s~%s 元", price, plan.getMobileBidRatio(),
-                            wisePrice.stripTrailingZeros().toPlainString(), rules.getBidMin(), rules.getBidMax())));
+                            wisePrice.stripTrailingZeros().toPlainString(), minPrice, rules.getBidMax())));
             return false;
         }
         return true;

@@ -57,6 +57,10 @@ CREATE TABLE IF NOT EXISTS pb_plan (
     version           INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
     creator           VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
     updater           VARCHAR(64)  COMMENT '最后修改人',
+    plan_type          VARCHAR(8)   NOT NULL DEFAULT 'CPC' COMMENT '计划类型 CPC/CPM/CPT，创建后不可改',
+    front_status       VARCHAR(16)  COMMENT '前链状态 VALID/INVALID（物料链路是否完整）',
+    front_reasons      VARCHAR(512) COMMENT '前链不可投放原因',
+    front_refresh_time DATETIME     COMMENT '前链最近刷新时间',
     KEY idx_plan_account (account_id)
 );
 
@@ -232,6 +236,7 @@ CREATE TABLE IF NOT EXISTS pb_audit_task (
     creator           VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
     updater           VARCHAR(64)  COMMENT '最后修改人',
     audited_at        DATETIME,
+    audit_mode        VARCHAR(16) NOT NULL DEFAULT 'INCREMENT' COMMENT '审核渠道 INCREMENT 增量 / PATROL 巡审',
     KEY idx_audit_status (status)
 );
 
@@ -467,4 +472,31 @@ CREATE TABLE IF NOT EXISTS pb_task_log (
     creator     VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
     updater     VARCHAR(64)  COMMENT '最后修改人',
     KEY idx_task_name (task_name, started_at)
+);
+
+-- =====================================================================
+-- 2026-11-29：审核结果回写、计划类型、计划前链
+-- =====================================================================
+
+-- 审核结果（模拟外部审核系统产出）：auditNotifyTask 按物料取最新一条回写，成功后 completed=1
+CREATE TABLE IF NOT EXISTS pb_audit_result (
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+    audit_task_id   BIGINT       NOT NULL,
+    account_id      BIGINT       NOT NULL,
+    material_type   VARCHAR(16)  NOT NULL COMMENT 'QA/MIDDLE_PAGE/CREATIVE',
+    material_id     BIGINT       NOT NULL COMMENT 'QA/创意 id；中间页为版本 id',
+    status          VARCHAR(16)  NOT NULL COMMENT 'APPROVED/REJECTED',
+    audit_mode      VARCHAR(16)  NOT NULL DEFAULT 'INCREMENT' COMMENT 'INCREMENT/PATROL',
+    manual_reasons  VARCHAR(1024) COMMENT '人审理由 JSON 数组（回写时优先）',
+    machine_reasons VARCHAR(1024) COMMENT '机审理由 JSON 数组',
+    auditor_id      BIGINT,
+    completed       TINYINT      NOT NULL DEFAULT 0 COMMENT '0 未回写 / 1 已回写',
+    completed_at    DATETIME,
+    created_at      DATETIME,
+    updated_at      DATETIME,
+    version         INT          NOT NULL DEFAULT 0,
+    creator         VARCHAR(64),
+    updater         VARCHAR(64),
+    KEY idx_ar_completed (completed, audit_mode),
+    KEY idx_ar_material (material_type, material_id)
 );

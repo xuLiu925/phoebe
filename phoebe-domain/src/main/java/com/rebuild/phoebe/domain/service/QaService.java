@@ -21,6 +21,7 @@ import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.validate.QaCheckService;
 import com.rebuild.phoebe.domain.validate.dto.CheckResult;
 import com.rebuild.phoebe.domain.validate.dto.QaBizObject;
+import com.rebuild.phoebe.domain.service.frontchain.PlanFrontChainPublisher;
 import lombok.RequiredArgsConstructor;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.Row;
@@ -54,6 +55,7 @@ public class QaService implements AuditTargetHandler {
     private final QaCheckService qaCheckService;
     private final AuditService auditService;
     private final OpLogService opLog;
+    private final PlanFrontChainPublisher planFrontChainPublisher;
     private final ApplicationEventPublisher eventPublisher;
 
     public List<QuestionAnswer> list(Long unitId, AuditStatus auditStatus, String keyword) {
@@ -140,6 +142,7 @@ public class QaService implements AuditTargetHandler {
         qa = repository.save(qa);
         submitAudit(qa);
         opLog.log(qa.getAccountId(), "QA", qa.getId(), "CREATE", qa.getQuestion());
+        planFrontChainPublisher.publish(qa.getAccountId(), qa.getPlanId());
         return repository.findById(qa.getId()).orElse(null);
     }
 
@@ -172,6 +175,7 @@ public class QaService implements AuditTargetHandler {
             submitAudit(qa);
         }
         opLog.log(qa.getAccountId(), "QA", id, contentChanged ? "UPDATE_CONTENT" : "UPDATE_BID", req);
+        planFrontChainPublisher.publish(qa.getAccountId(), qa.getPlanId());
         return repository.findById(id).orElse(null);
     }
 
@@ -181,6 +185,7 @@ public class QaService implements AuditTargetHandler {
         qa.setStatus(status);
         qa = repository.save(qa);
         opLog.log(qa.getAccountId(), "QA", id, status == RunStatus.ACTIVE ? "ENABLE" : "PAUSE", null);
+        planFrontChainPublisher.publish(qa.getAccountId(), qa.getPlanId());
         return qa;
     }
 
@@ -189,6 +194,7 @@ public class QaService implements AuditTargetHandler {
         QuestionAnswer qa = guard.qa(id);
         repository.delete(qa);
         opLog.log(qa.getAccountId(), "QA", id, "DELETE", qa.getQuestion());
+        planFrontChainPublisher.publish(qa.getAccountId(), qa.getPlanId());
     }
 
     private void submitAudit(QuestionAnswer qa) {
@@ -293,6 +299,11 @@ public class QaService implements AuditTargetHandler {
             // 审核通过后异步计算质量分（事务提交后执行）
             eventPublisher.publishEvent(UpdateQaQualityEvent.builder().qaIds(List.of(qa.getId())).build());
         }
+    }
+
+    @Override
+    public Long planIdOf(AuditTask task) {
+        return repository.findById(task.getTargetId()).map(QuestionAnswer::getPlanId).orElse(null);
     }
 
     @Override

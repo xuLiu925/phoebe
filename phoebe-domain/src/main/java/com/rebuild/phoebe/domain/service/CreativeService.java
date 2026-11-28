@@ -210,6 +210,11 @@ public class CreativeService implements AuditTargetHandler {
     }
 
     @Override
+    public Long planIdOf(AuditTask task) {
+        return repository.findById(task.getTargetId()).map(Creative::getPlanId).orElse(null);
+    }
+
+    @Override
     public void onRejected(AuditTask task, String reason) {
         Creative c = repository.findById(task.getTargetId()).orElse(null);
         if (c != null && Objects.equals(c.getAuditVersion(), task.getTargetVersion())) {

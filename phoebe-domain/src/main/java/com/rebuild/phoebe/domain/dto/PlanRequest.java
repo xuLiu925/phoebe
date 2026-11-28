@@ -25,4 +25,6 @@ public class PlanRequest {
     private String schedule;
     /** IP 排除列表；空 = 不限 IP。 */
     private List<String> excludedIps;
+    /** 计划类型，创建时选择，默认 CPC；创建后不能修改。 */
+    private com.rebuild.phoebe.domain.enums.PlanType planType;
 }

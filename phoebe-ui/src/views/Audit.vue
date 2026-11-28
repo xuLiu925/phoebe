@@ -26,8 +26,12 @@
       <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag size="small" :type="AUDIT[row.status].type">{{ AUDIT[row.status].text }}</el-tag></template></el-table-column>
       <el-table-column prop="reason" label="审核意见" min-width="140" />
       <el-table-column prop="createdAt" label="提交时间" width="160" />
-      <el-table-column label="操作" width="90" fixed="right">
-        <template #default="{ row }"><el-button link type="primary" @click="open(row)">{{ row.status === 'PENDING' ? '审核' : '查看' }}</el-button></template>
+      <el-table-column label="渠道" width="70"><template #default="{ row }">{{ row.auditMode === 'PATROL' ? '巡审' : '增量' }}</template></el-table-column>
+      <el-table-column label="操作" width="130" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="open(row)">{{ row.status === 'PENDING' ? '审核' : '查看' }}</el-button>
+          <el-button v-if="row.status === 'APPROVED'" link type="danger" @click="patrol(row)">巡审拒绝</el-button>
+        </template>
       </el-table-column>
     </el-table>
     <el-pagination style="margin-top:10px" layout="total, prev, pager, next" :total="total" :page-size="20" v-model:current-page="page" @current-change="load" />
@@ -61,7 +65,7 @@
 
 <script setup>
 import { onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
 import { auth } from '../auth'
 import { AUDIT, TARGET } from '../labels'
@@ -94,6 +98,12 @@ async function decide(ok) {
   else await http.post(`/audit/tasks/${cur.value.id}/reject`, { reason: reason.value })
   ElMessage.success(ok ? '已通过' : '已拒绝')
   dlg.value = false
+  load()
+}
+async function patrol(row) {
+  const { value } = await ElMessageBox.prompt('巡审拒绝后物料下线。请填写理由：', `巡审：${row.title || ''}`, { inputPattern: /\S+/, inputErrorMessage: '请填写理由' })
+  await http.post(`/audit/tasks/${row.id}/patrol-reject`, { reason: value })
+  ElMessage.success('已提交巡审结果（TASK 回写模式下需执行 auditNotifyTask PATROL）')
   load()
 }
 async function setMode(v) { await http.put('/admin/audit-mode', { autoApprove: v }); ElMessage.success(v ? '已开启自动审核' : '已切换为人工审核') }

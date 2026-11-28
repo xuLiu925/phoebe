@@ -33,5 +33,8 @@ public class AuditTask extends BaseEntity {
     private String reason;
     private String preCheckResult;
     private Long auditorId;
+    /** 审核渠道：增量 / 巡审。 */
+    @Enumerated(EnumType.STRING)
+    private com.rebuild.phoebe.domain.enums.AuditMode auditMode;
     private LocalDateTime auditedAt;
 }

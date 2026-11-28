@@ -49,6 +49,8 @@ public class StartupInitializer implements ApplicationRunner {
     private final PasswordEncoder passwordEncoder;
     private final StatService statService;
     private final EligibilityService eligibility;
+    private final com.rebuild.phoebe.domain.repository.PlanRepository planRepository;
+    private final com.rebuild.phoebe.domain.service.frontchain.PlanFrontChainRefreshProcessor frontChainProcessor;
 
     @Value("${phoebe.seed-demo-stats:true}")
     private boolean seedStats;
@@ -60,6 +62,14 @@ public class StartupInitializer implements ApplicationRunner {
         if (seedStats && statService.isEmpty()) {
             seedStats();
         }
+        refreshMissingFrontChain();
+    }
+
+    /** 还没有前链状态的计划（新库、升级后的老库）启动时补算一次。 */
+    private void refreshMissingFrontChain() {
+        planRepository.findAll().stream()
+                .filter(p -> p.getFrontStatus() == null)
+                .forEach(p -> frontChainProcessor.process(p.getId(), p.getAccountId()));
     }
 
     private void resetH2Identities() throws Exception {
