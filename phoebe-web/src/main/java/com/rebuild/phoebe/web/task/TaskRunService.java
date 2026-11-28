@@ -2,7 +2,7 @@ package com.rebuild.phoebe.web.task;
 
 import com.rebuild.phoebe.common.BizException;
 import com.rebuild.phoebe.domain.entity.TaskLog;
-import com.rebuild.phoebe.domain.mapper.TaskLogMapper;
+import com.rebuild.phoebe.domain.repository.TaskLogRepository;
 import com.rebuild.phoebe.domain.service.hialert.HiAlertType;
 import com.rebuild.phoebe.domain.service.hialert.PhoebeWarningAlertHelper;
 import com.rebuild.phoebe.domain.service.hialert.WarningLevel;
@@ -24,7 +24,7 @@ public class TaskRunService {
     @Autowired
     private Map<String, ScheduledTask> tasks;
     @Autowired
-    private TaskLogMapper taskLogMapper;
+    private TaskLogRepository taskLogRepository;
     @Autowired
     private PhoebeWarningAlertHelper warningAlertHelper;
 
@@ -44,7 +44,7 @@ public class TaskRunService {
         taskLog.setArgs(StringUtils.abbreviate(String.join(" ", args), 1024));
         taskLog.setStatus("RUNNING");
         taskLog.setStartedAt(LocalDateTime.now());
-        taskLogMapper.insert(taskLog);
+        taskLogRepository.save(taskLog);
         log.info("start executing task: {}, args: {}", taskName, Arrays.toString(args));
         try {
             task.execute(args);
@@ -59,7 +59,7 @@ public class TaskRunService {
             throw e;
         } finally {
             taskLog.setFinishedAt(LocalDateTime.now());
-            taskLogMapper.updateById(taskLog);
+            taskLogRepository.save(taskLog);
             log.info("task {} finished, status: {}", taskName, taskLog.getStatus());
         }
     }

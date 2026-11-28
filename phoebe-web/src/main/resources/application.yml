@@ -29,15 +29,12 @@ spring:
       encoding: UTF-8
       continue-on-error: false
 
-mybatis-plus:
-  configuration:
-    map-underscore-to-camel-case: true
-  global-config:
-    banner: false
-    db-config:
-      logic-delete-field: deleted
-      logic-delete-value: 1
-      logic-not-delete-value: 0
+  jpa:
+    # 表结构以 db/schema.sql 为准，Hibernate 不建表、不校验
+    hibernate:
+      ddl-auto: none
+    # 关闭 OSIV：实体只在服务层事务内受管，避免视图渲染阶段的懒加载与脏写
+    open-in-view: false
 
 springdoc:
   swagger-ui:

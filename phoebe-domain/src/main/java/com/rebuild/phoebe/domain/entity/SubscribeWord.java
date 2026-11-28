@@ -1,22 +1,32 @@
 package com.rebuild.phoebe.domain.entity;
 
-import com.baomidou.mybatisplus.annotation.FieldFill;
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableField;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Table;
+import org.hibernate.annotations.DynamicInsert;
+import org.hibernate.annotations.DynamicUpdate;
+import jakarta.persistence.Id;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Column;
+import jakarta.persistence.EntityListeners;
+import com.rebuild.phoebe.domain.entity.support.EntityAuditListener;
 import java.time.LocalDateTime;
 import lombok.Data;
 
 /** 订阅词 [P:A,B]。 */
 @Data
-@TableName("pb_subscribe_word")
-public class SubscribeWord {
-    @TableId(type = IdType.AUTO)
+@Entity
+@Table(name = "pb_subscribe_word")
+@DynamicInsert
+@DynamicUpdate
+@EntityListeners(EntityAuditListener.class)
+public class SubscribeWord implements EntityAuditListener.CreatedAtAware {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     private Long accountId;
     private Long unitId;
     private String word;
-    @TableField(fill = FieldFill.INSERT)
+    @Column(updatable = false)
     private LocalDateTime createdAt;
 }

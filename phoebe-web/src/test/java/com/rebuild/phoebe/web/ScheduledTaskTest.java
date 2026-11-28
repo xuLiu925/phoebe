@@ -1,6 +1,6 @@
 package com.rebuild.phoebe.web;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import org.springframework.data.domain.Sort;
 import com.rebuild.phoebe.domain.common.utils.JsonUtils;
 import com.rebuild.phoebe.domain.dto.QaAttachInfo;
 import com.rebuild.phoebe.domain.entity.Alert;
@@ -8,11 +8,11 @@ import com.rebuild.phoebe.domain.entity.HuabiaoOccupation;
 import com.rebuild.phoebe.domain.entity.MailLog;
 import com.rebuild.phoebe.domain.entity.TaskLog;
 import com.rebuild.phoebe.domain.enums.WhiteListType;
-import com.rebuild.phoebe.domain.mapper.AlertMapper;
-import com.rebuild.phoebe.domain.mapper.HuabiaoOccupationMapper;
-import com.rebuild.phoebe.domain.mapper.MailLogMapper;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
-import com.rebuild.phoebe.domain.mapper.TaskLogMapper;
+import com.rebuild.phoebe.domain.repository.AlertRepository;
+import com.rebuild.phoebe.domain.repository.HuabiaoOccupationRepository;
+import com.rebuild.phoebe.domain.repository.MailLogRepository;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
+import com.rebuild.phoebe.domain.repository.TaskLogRepository;
 import com.rebuild.phoebe.domain.service.whitelist.WhiteListService;
 import com.rebuild.phoebe.simulator.cpt.CptService;
 import com.rebuild.phoebe.web.task.TaskRunService;
@@ -34,12 +34,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ScheduledTaskTest extends TestSupport {
     @Autowired TaskRunService taskRunService;
     @Autowired CptService cpt;
-    @Autowired HuabiaoOccupationMapper occupationMapper;
+    @Autowired HuabiaoOccupationRepository occupationRepository;
     @Autowired WhiteListService whiteListService;
-    @Autowired MailLogMapper mailLogMapper;
-    @Autowired TaskLogMapper taskLogMapper;
-    @Autowired AlertMapper alertMapper;
-    @Autowired QuestionAnswerMapper qaMapper;
+    @Autowired MailLogRepository mailLogRepository;
+    @Autowired TaskLogRepository taskLogRepository;
+    @Autowired AlertRepository alertRepository;
+    @Autowired QuestionAnswerRepository qaRepository;
 
     private final LocalDate today = LocalDate.now();
 
@@ -61,12 +61,12 @@ class ScheduledTaskTest extends TestSupport {
         o.setStartDate(today.plusDays(1));
         o.setEndDate(today.plusDays(1));
         o.setSource("品专");
-        occupationMapper.insert(o);
+        occupationRepository.save(o);
 
-        long before = mailLogMapper.selectCount(null);
+        long before = mailLogRepository.count();
         TaskLog log = taskRunService.run("checkHuabiaoBlacklistForCptOrdersTask", new String[0]);
         assertThat(log.getStatus()).isEqualTo("SUCCESS");
-        List<MailLog> mails = mailLogMapper.selectList(new LambdaQueryWrapper<MailLog>().orderByDesc(MailLog::getId));
+        List<MailLog> mails = mailLogRepository.findAll(Sort.by(Sort.Direction.DESC, "id"));
         assertThat(mails.size() - before).isEqualTo(2); // 两个账户各一封
         assertThat(mails).allMatch(m -> m.getTitle().equals(CheckHuabiaoBlacklistForCptOrdersTask.EMAIL_TITLE));
         String all = mails.get(0).getContent() + mails.get(1).getContent();
@@ -75,9 +75,9 @@ class ScheduledTaskTest extends TestSupport {
 
     @Test
     void updateQaQualityTaskFillsMissingQuality() {
-        assertThat(qaMapper.selectById(1L).getAttachInfo()).isNull();
+        assertThat(qaRepository.findById(1L).orElseThrow().getAttachInfo()).isNull();
         taskRunService.run("updateQaQualityTask", new String[]{"{\"qaIds\":[1,2]}"});
-        QaAttachInfo info = JsonUtils.fromJson(qaMapper.selectById(1L).getAttachInfo(), QaAttachInfo.class);
+        QaAttachInfo info = JsonUtils.fromJson(qaRepository.findById(1L).orElseThrow().getAttachInfo(), QaAttachInfo.class);
         assertThat(info.getQuality()).isBetween(1, 5);
         assertThat(info.getQualityReason()).isNotNull();
     }
@@ -86,10 +86,10 @@ class ScheduledTaskTest extends TestSupport {
     void failedTaskIsLoggedAndAlerted() {
         assertThatThrownBy(() -> taskRunService.run("updateQaQualityTask", new String[]{"{bad json"}))
                 .isInstanceOf(IllegalArgumentException.class);
-        TaskLog last = taskLogMapper.selectList(new LambdaQueryWrapper<TaskLog>().orderByDesc(TaskLog::getId)).get(0);
+        TaskLog last = taskLogRepository.findAll(Sort.by(Sort.Direction.DESC, "id")).get(0);
         assertThat(last.getStatus()).isEqualTo("FAIL");
         assertThat(last.getFinishedAt()).isNotNull();
-        Alert alert = alertMapper.selectList(new LambdaQueryWrapper<Alert>().orderByDesc(Alert::getId)).get(0);
+        Alert alert = alertRepository.findAll(Sort.by(Sort.Direction.DESC, "id")).get(0);
         assertThat(alert.getAlertType()).isEqualTo("TASK");
         assertThat(alert.getContent()).contains("[crontab][updateQaQualityTask] fail");
         assertThatThrownBy(() -> taskRunService.run("noSuchTask", new String[0])).hasMessageContaining("不存在");

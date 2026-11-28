@@ -1,13 +1,12 @@
 package com.rebuild.phoebe.web.config;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.entity.User;
 import com.rebuild.phoebe.domain.enums.AuditStatus;
 import com.rebuild.phoebe.domain.enums.Channel;
 import com.rebuild.phoebe.domain.enums.Device;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
-import com.rebuild.phoebe.domain.mapper.UserMapper;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
+import com.rebuild.phoebe.domain.repository.UserRepository;
 import com.rebuild.phoebe.domain.service.EligibilityService;
 import com.rebuild.phoebe.domain.service.StatService;
 import com.rebuild.phoebe.domain.entity.MiddlePage;
@@ -45,8 +44,8 @@ public class StartupInitializer implements ApplicationRunner {
     private static final String[] SEED_REGIONS = {"北京", "上海", "广东", "浙江", "江苏"};
     private final DataSource dataSource;
     private final JdbcTemplate jdbc;
-    private final UserMapper userMapper;
-    private final QuestionAnswerMapper qaMapper;
+    private final UserRepository userRepository;
+    private final QuestionAnswerRepository qaRepository;
     private final PasswordEncoder passwordEncoder;
     private final StatService statService;
     private final EligibilityService eligibility;
@@ -76,16 +75,15 @@ public class StartupInitializer implements ApplicationRunner {
     }
 
     private void upgradePasswords() {
-        for (User u : userMapper.selectList(new LambdaQueryWrapper<User>().likeRight(User::getPasswordHash, "{noop}"))) {
+        for (User u : userRepository.findByPasswordHashStartingWith("{noop}")) {
             u.setPasswordHash(passwordEncoder.encode(u.getPasswordHash().substring("{noop}".length())));
-            userMapper.updateById(u);
+            userRepository.save(u);
         }
     }
 
     private void seedStats() {
         Random rnd = new Random(42);
-        List<QuestionAnswer> qas = qaMapper.selectList(new LambdaQueryWrapper<QuestionAnswer>()
-                .eq(QuestionAnswer::getAuditStatus, AuditStatus.APPROVED));
+        List<QuestionAnswer> qas = qaRepository.findByAuditStatus(AuditStatus.APPROVED);
         for (int d = 7; d >= 1; d--) {
             LocalDate date = LocalDate.now().minusDays(d);
             for (QuestionAnswer qa : qas) {

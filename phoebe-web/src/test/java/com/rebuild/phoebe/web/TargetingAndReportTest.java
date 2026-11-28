@@ -1,6 +1,5 @@
 package com.rebuild.phoebe.web;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.rebuild.phoebe.common.BizException;
 import com.rebuild.phoebe.domain.dto.PlanRequest;
 import com.rebuild.phoebe.domain.entity.BudgetLimitLog;
@@ -8,9 +7,9 @@ import com.rebuild.phoebe.domain.entity.Plan;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.enums.Channel;
 import com.rebuild.phoebe.domain.enums.Device;
-import com.rebuild.phoebe.domain.mapper.BudgetLimitLogMapper;
-import com.rebuild.phoebe.domain.mapper.PlanMapper;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
+import com.rebuild.phoebe.domain.repository.BudgetLimitLogRepository;
+import com.rebuild.phoebe.domain.repository.PlanRepository;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.service.PlanService;
 import com.rebuild.phoebe.domain.service.ReportService;
 import com.rebuild.phoebe.domain.service.StatService;
@@ -36,13 +35,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Transactional
 class TargetingAndReportTest extends TestSupport {
     @Autowired PlanService planService;
-    @Autowired PlanMapper planMapper;
-    @Autowired QuestionAnswerMapper qaMapper;
+    @Autowired PlanRepository planRepository;
+    @Autowired QuestionAnswerRepository qaRepository;
     @Autowired SearchSimulator search;
     @Autowired BillingService billing;
     @Autowired StatService statService;
     @Autowired ReportService reportService;
-    @Autowired BudgetLimitLogMapper budgetLimitMapper;
+    @Autowired BudgetLimitLogRepository budgetLimitRepository;
 
     /** 只在工作日 9:00-18:00 投放 */
     private static String workdayDaytime() {
@@ -106,7 +105,7 @@ class TargetingAndReportTest extends TestSupport {
     @Test
     void scheduleAndIpAffectAuction() {
         asAdvertiser(1);
-        Plan p = planMapper.selectById(1L);
+        Plan p = planRepository.findById(1L).orElseThrow();
         PlanRequest r = req(p);
         r.setSchedule(workdayDaytime());
         r.setExcludedIps(List.of("8.8.8.*"));
@@ -127,7 +126,7 @@ class TargetingAndReportTest extends TestSupport {
     @Test
     @SuppressWarnings("unchecked")
     void reportFlowTypeAndRegionSplit() {
-        QuestionAnswer qa = qaMapper.selectById(1L);
+        QuestionAnswer qa = qaRepository.findById(1L).orElseThrow();
         LocalDate d = LocalDate.now();
         statService.addQa(qa, Device.PC, Channel.ZHIDAO, "北京", d, 100, 10, new BigDecimal("10"));
         statService.addQa(qa, Device.PC, Channel.SEARCH, "上海", d, 50, 5, new BigDecimal("5"));
@@ -148,17 +147,17 @@ class TargetingAndReportTest extends TestSupport {
 
     @Test
     void budgetLimitRecordedOncePerDay() {
-        Plan p = planMapper.selectById(1L);
+        Plan p = planRepository.findById(1L).orElseThrow();
         p.setBudget(new BigDecimal("50"));
-        planMapper.updateById(p);
-        QuestionAnswer qa = qaMapper.selectById(1L);
+        planRepository.save(p);
+        QuestionAnswer qa = qaRepository.findById(1L).orElseThrow();
         statService.addQa(qa, Device.PC, LocalDate.now(), 0, 0, new BigDecimal("49.90"));
 
         SearchSimulator.SearchResult r = run(null, null);
         SearchSimulator.Item ad = r.getItems().stream().filter(i -> "AD".equals(i.getType()) && i.getQaId() == 1L).findFirst().orElseThrow();
         billing.clickEntry(ad.getImpressionId());
 
-        List<BudgetLimitLog> logs = budgetLimitMapper.selectList(new LambdaQueryWrapper<BudgetLimitLog>().eq(BudgetLimitLog::getPlanId, 1L));
+        List<BudgetLimitLog> logs = budgetLimitRepository.findByPlanId(1L);
         assertThat(logs).hasSize(1);
         assertThat(logs.get(0).getBudget()).isEqualByComparingTo("50");
         assertThat(logs.get(0).getCost()).isGreaterThanOrEqualTo(new BigDecimal("50"));

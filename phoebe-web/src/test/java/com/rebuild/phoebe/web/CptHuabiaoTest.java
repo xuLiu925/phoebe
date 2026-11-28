@@ -3,7 +3,7 @@ package com.rebuild.phoebe.web;
 import com.rebuild.phoebe.domain.entity.CptOrder;
 import com.rebuild.phoebe.domain.entity.HuabiaoOccupation;
 import com.rebuild.phoebe.domain.enums.WhiteListType;
-import com.rebuild.phoebe.domain.mapper.HuabiaoOccupationMapper;
+import com.rebuild.phoebe.domain.repository.HuabiaoOccupationRepository;
 import com.rebuild.phoebe.domain.service.cpt.CptQuestionToolService;
 import com.rebuild.phoebe.domain.service.whitelist.WhiteListService;
 import com.rebuild.phoebe.domain.validate.dto.CptDateRange;
@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class CptHuabiaoTest extends TestSupport {
     @Autowired CptService cpt;
     @Autowired WhiteListService whiteListService;
-    @Autowired HuabiaoOccupationMapper occupationMapper;
+    @Autowired HuabiaoOccupationRepository occupationRepository;
     @Autowired CptQuestionToolService toolService;
 
     private final LocalDate today = LocalDate.now();
@@ -102,7 +102,7 @@ class CptHuabiaoTest extends TestSupport {
         o.setStartDate(today.plusDays(8));
         o.setEndDate(today.plusDays(9));
         o.setSource("品专");
-        occupationMapper.insert(o);
+        occupationRepository.save(o);
         asAdvertiser(2);
         cpt.create(6L, "眼霜", today, today.plusDays(1));
         asAdvertiser(1);

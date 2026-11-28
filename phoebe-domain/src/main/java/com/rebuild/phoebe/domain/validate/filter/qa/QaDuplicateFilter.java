@@ -1,8 +1,7 @@
 package com.rebuild.phoebe.domain.validate.filter.qa;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.validate.base.AbstractCheckFilter;
 import com.rebuild.phoebe.domain.validate.base.ErrorCode;
 import com.rebuild.phoebe.domain.validate.dto.BizError;
@@ -28,7 +27,7 @@ import java.util.stream.Collectors;
 @Service
 public class QaDuplicateFilter extends AbstractCheckFilter<QaBizObject> {
     @Autowired
-    private QuestionAnswerMapper qaMapper;
+    private QuestionAnswerRepository qaRepository;
 
     @Override
     public Map<Long, CheckResult<QaBizObject>> check(Long userId, Long opUid, Map<Long, QaBizObject> bizObjects) {
@@ -43,9 +42,7 @@ public class QaDuplicateFilter extends AbstractCheckFilter<QaBizObject> {
                 .collect(Collectors.toList());
         for (Long unitId : unitIds) {
             Multimap<String, Long> title2Id = ArrayListMultimap.create();
-            qaMapper.selectList(new LambdaQueryWrapper<QuestionAnswer>()
-                            .select(QuestionAnswer::getId, QuestionAnswer::getQuestion)
-                            .eq(QuestionAnswer::getUnitId, unitId))
+            qaRepository.findByUnitId(unitId)
                     .forEach(qa -> title2Id.put(qa.getQuestion(), qa.getId()));
             unitId2Title.put(unitId, title2Id);
         }

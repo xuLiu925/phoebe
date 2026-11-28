@@ -1,7 +1,6 @@
 package com.rebuild.phoebe.web.controller;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.rebuild.phoebe.domain.repository.Pages;
 import com.rebuild.phoebe.common.BizException;
 import com.rebuild.phoebe.common.Result;
 import com.rebuild.phoebe.domain.entity.Alert;
@@ -12,11 +11,11 @@ import com.rebuild.phoebe.domain.entity.TaskLog;
 import com.rebuild.phoebe.domain.entity.WhiteListItem;
 import com.rebuild.phoebe.domain.enums.DecisionWordType;
 import com.rebuild.phoebe.domain.enums.WhiteListType;
-import com.rebuild.phoebe.domain.mapper.AlertMapper;
-import com.rebuild.phoebe.domain.mapper.DecisionWordMapper;
-import com.rebuild.phoebe.domain.mapper.HuabiaoOccupationMapper;
-import com.rebuild.phoebe.domain.mapper.MailLogMapper;
-import com.rebuild.phoebe.domain.mapper.TaskLogMapper;
+import com.rebuild.phoebe.domain.repository.AlertRepository;
+import com.rebuild.phoebe.domain.repository.DecisionWordRepository;
+import com.rebuild.phoebe.domain.repository.HuabiaoOccupationRepository;
+import com.rebuild.phoebe.domain.repository.MailLogRepository;
+import com.rebuild.phoebe.domain.repository.TaskLogRepository;
 import com.rebuild.phoebe.domain.service.whitelist.WhiteListService;
 import com.rebuild.phoebe.web.task.TaskRunService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -48,15 +47,15 @@ public class AdminOpsController {
     @Autowired
     private TaskRunService taskRunService;
     @Autowired
-    private TaskLogMapper taskLogMapper;
+    private TaskLogRepository taskLogRepository;
     @Autowired
-    private AlertMapper alertMapper;
+    private AlertRepository alertRepository;
     @Autowired
-    private MailLogMapper mailLogMapper;
+    private MailLogRepository mailLogRepository;
     @Autowired
-    private DecisionWordMapper decisionWordMapper;
+    private DecisionWordRepository decisionWordRepository;
     @Autowired
-    private HuabiaoOccupationMapper huabiaoOccupationMapper;
+    private HuabiaoOccupationRepository huabiaoOccupationRepository;
     @Autowired
     private WhiteListService whiteListService;
 
@@ -81,8 +80,7 @@ public class AdminOpsController {
     @Operation(summary = "定时任务执行记录（最近 50 条）")
     @GetMapping("/tasks/logs")
     public Result<List<TaskLog>> taskLogs() {
-        return Result.ok(taskLogMapper.selectPage(new Page<>(1, 50),
-                new LambdaQueryWrapper<TaskLog>().orderByDesc(TaskLog::getId)).getRecords());
+        return Result.ok(taskLogRepository.findAll(Pages.idDesc(1, 50)).getContent());
     }
 
     // ------------------------------------------------------------------ 告警 / 邮件
@@ -90,22 +88,20 @@ public class AdminOpsController {
     @Operation(summary = "告警记录（最近 100 条）")
     @GetMapping("/alerts")
     public Result<List<Alert>> alerts() {
-        return Result.ok(alertMapper.selectPage(new Page<>(1, 100),
-                new LambdaQueryWrapper<Alert>().orderByDesc(Alert::getId)).getRecords());
+        return Result.ok(alertRepository.findAll(Pages.idDesc(1, 100)).getContent());
     }
 
     @Operation(summary = "邮件发件箱（最近 50 封）")
     @GetMapping("/mails")
     public Result<List<MailLog>> mails() {
-        return Result.ok(mailLogMapper.selectPage(new Page<>(1, 50),
-                new LambdaQueryWrapper<MailLog>().orderByDesc(MailLog::getId)).getRecords());
+        return Result.ok(mailLogRepository.findAll(Pages.idDesc(1, 50)).getContent());
     }
 
     // ------------------------------------------------------------------ 华表关键词黑名单
 
     @GetMapping("/decision-words")
     public Result<List<DecisionWord>> decisionWords() {
-        return Result.ok(decisionWordMapper.selectList(new LambdaQueryWrapper<DecisionWord>().orderByAsc(DecisionWord::getId)));
+        return Result.ok(decisionWordRepository.findAllByOrderByIdAsc());
     }
 
     public record DecisionWordRequest(String word, DecisionWordType type, String remark) {
@@ -120,13 +116,13 @@ public class AdminOpsController {
         w.setWord(req.word().trim());
         w.setType(req.type());
         w.setRemark(req.remark());
-        decisionWordMapper.insert(w);
+        decisionWordRepository.save(w);
         return Result.ok(w);
     }
 
     @DeleteMapping("/decision-words/{id}")
     public Result<Void> deleteDecisionWord(@PathVariable Long id) {
-        decisionWordMapper.deleteById(id);
+        decisionWordRepository.deleteById(id);
         return Result.ok();
     }
 
@@ -158,8 +154,7 @@ public class AdminOpsController {
 
     @GetMapping("/huabiao-occupations")
     public Result<List<HuabiaoOccupation>> occupations() {
-        return Result.ok(huabiaoOccupationMapper.selectList(
-                new LambdaQueryWrapper<HuabiaoOccupation>().orderByAsc(HuabiaoOccupation::getStartDate)));
+        return Result.ok(huabiaoOccupationRepository.findAllByOrderByStartDateAsc());
     }
 
     public record OccupationRequest(String word,
@@ -179,13 +174,13 @@ public class AdminOpsController {
         o.setStartDate(req.startDate());
         o.setEndDate(req.endDate());
         o.setSource(StringUtils.defaultIfBlank(req.source(), "品专"));
-        huabiaoOccupationMapper.insert(o);
+        huabiaoOccupationRepository.save(o);
         return Result.ok(o);
     }
 
     @DeleteMapping("/huabiao-occupations/{id}")
     public Result<Void> deleteOccupation(@PathVariable Long id) {
-        huabiaoOccupationMapper.deleteById(id);
+        huabiaoOccupationRepository.deleteById(id);
         return Result.ok();
     }
 }

@@ -1,13 +1,16 @@
 package com.rebuild.phoebe.domain.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.rebuild.phoebe.domain.repository.Pages;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.jpa.domain.Specification;
+import java.util.ArrayList;
+import java.util.List;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rebuild.phoebe.common.PageResult;
 import com.rebuild.phoebe.common.UserContext;
 import com.rebuild.phoebe.domain.entity.OperationLog;
-import com.rebuild.phoebe.domain.mapper.OperationLogMapper;
+import com.rebuild.phoebe.domain.repository.OperationLogRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -17,7 +20,7 @@ import java.time.LocalDate;
 @Service
 @RequiredArgsConstructor
 public class OpLogService {
-    private final OperationLogMapper mapper;
+    private final OperationLogRepository repository;
     private final ObjectMapper objectMapper;
 
     public void log(Long accountId, String targetType, Long targetId, String action, Object detail) {
@@ -30,20 +33,25 @@ public class OpLogService {
         log.setTargetId(targetId);
         log.setAction(action);
         log.setDetail(toJson(detail));
-        mapper.insert(log);
+        repository.save(log);
     }
 
     public PageResult<OperationLog> page(Long accountId, LocalDate from, LocalDate to, String targetType, int pageNo, int size) {
         LocalDate f = from == null ? LocalDate.now().minusDays(6) : from;
         LocalDate t = to == null ? LocalDate.now() : to;
-        LambdaQueryWrapper<OperationLog> w = new LambdaQueryWrapper<OperationLog>()
-                .eq(accountId != null, OperationLog::getAccountId, accountId)
-                .eq(targetType != null && !targetType.isBlank(), OperationLog::getTargetType, targetType)
-                .ge(OperationLog::getCreatedAt, f.atStartOfDay())
-                .lt(OperationLog::getCreatedAt, t.plusDays(1).atStartOfDay())
-                .orderByDesc(OperationLog::getId);
-        Page<OperationLog> p = mapper.selectPage(new Page<>(pageNo, size), w);
-        return new PageResult<>(p.getTotal(), p.getRecords());
+        Specification<OperationLog> spec = (root, q, cb) -> {
+            List<Predicate> ps = new ArrayList<>();
+            if (accountId != null) {
+                ps.add(cb.equal(root.get("accountId"), accountId));
+            }
+            if (targetType != null && !targetType.isBlank()) {
+                ps.add(cb.equal(root.get("targetType"), targetType));
+            }
+            ps.add(cb.greaterThanOrEqualTo(root.get("createdAt"), f.atStartOfDay()));
+            ps.add(cb.lessThan(root.get("createdAt"), t.plusDays(1).atStartOfDay()));
+            return cb.and(ps.toArray(new Predicate[0]));
+        };
+        return Pages.result(repository.findAll(spec, Pages.idDesc(pageNo, size)));
     }
 
     private String toJson(Object o) {

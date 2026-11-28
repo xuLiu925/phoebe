@@ -1,10 +1,9 @@
 package com.rebuild.phoebe.domain.api.resource.impl;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.rebuild.phoebe.domain.api.resource.ResourceFacade;
 import com.rebuild.phoebe.domain.api.resource.WordConflictDto;
 import com.rebuild.phoebe.domain.entity.HuabiaoOccupation;
-import com.rebuild.phoebe.domain.mapper.HuabiaoOccupationMapper;
+import com.rebuild.phoebe.domain.repository.HuabiaoOccupationRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -20,7 +19,7 @@ import java.util.stream.Collectors;
 @Service
 public class LocalResourceFacadeImpl implements ResourceFacade {
     @Autowired
-    private HuabiaoOccupationMapper huabiaoOccupationMapper;
+    private HuabiaoOccupationRepository huabiaoOccupationRepository;
 
     @Override
     public Map<String, WordConflictDto> queryHuabiaoQueriesConflict(List<String> words, LocalDate start, LocalDate end) {
@@ -30,11 +29,8 @@ public class LocalResourceFacadeImpl implements ResourceFacade {
         }
         List<String> lower = words.stream().map(w -> w.trim().toLowerCase(Locale.ROOT)).distinct()
                 .collect(Collectors.toList());
-        List<HuabiaoOccupation> occupied = huabiaoOccupationMapper.selectList(
-                new LambdaQueryWrapper<HuabiaoOccupation>()
-                        .in(HuabiaoOccupation::getWord, lower)
-                        .le(HuabiaoOccupation::getStartDate, end)
-                        .ge(HuabiaoOccupation::getEndDate, start));
+        List<HuabiaoOccupation> occupied = huabiaoOccupationRepository
+                .findByWordInAndStartDateLessThanEqualAndEndDateGreaterThanEqual(lower, end, start);
         for (String w : lower) {
             WordConflictDto dto = new WordConflictDto();
             dto.setWord(w);

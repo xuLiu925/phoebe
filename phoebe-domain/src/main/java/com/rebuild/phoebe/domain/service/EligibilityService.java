@@ -1,6 +1,5 @@
 package com.rebuild.phoebe.domain.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.rebuild.phoebe.common.Evidence;
 import com.rebuild.phoebe.common.EvidenceLevel;
 import com.rebuild.phoebe.domain.entity.Account;
@@ -11,8 +10,8 @@ import com.rebuild.phoebe.domain.entity.Unit;
 import com.rebuild.phoebe.domain.enums.AccountStatus;
 import com.rebuild.phoebe.domain.enums.AuditStatus;
 import com.rebuild.phoebe.domain.enums.RunStatus;
-import com.rebuild.phoebe.domain.mapper.AccountMapper;
-import com.rebuild.phoebe.domain.mapper.MiddlePageMapper;
+import com.rebuild.phoebe.domain.repository.AccountRepository;
+import com.rebuild.phoebe.domain.repository.MiddlePageRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -31,8 +30,8 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class EligibilityService {
-    private final AccountMapper accountMapper;
-    private final MiddlePageMapper middlePageMapper;
+    private final AccountRepository accountRepository;
+    private final MiddlePageRepository middlePageRepository;
     private final StatService statService;
 
     /** 计划层面的不可投放原因；空列表 = 计划可投放。 */
@@ -45,7 +44,7 @@ public class EligibilityService {
     public List<String> planBlockers(Plan plan, Account account, java.time.LocalDateTime time) {
         List<String> reasons = new ArrayList<>();
         if (account == null) {
-            account = accountMapper.selectById(plan.getAccountId());
+            account = accountRepository.findById(plan.getAccountId()).orElse(null);
         }
         if (account.getStatus() != AccountStatus.ACTIVE) {
             reasons.add("账户已停用");
@@ -69,11 +68,7 @@ public class EligibilityService {
     }
 
     public MiddlePage enabledValidPage(Long planId) {
-        return middlePageMapper.selectOne(new LambdaQueryWrapper<MiddlePage>()
-                .eq(MiddlePage::getPlanId, planId)
-                .eq(MiddlePage::getEnabled, true)
-                .isNotNull(MiddlePage::getOnlineVersionId)
-                .last("LIMIT 1"));
+        return middlePageRepository.findFirstByPlanIdAndEnabledAndOnlineVersionIdIsNotNull(planId, true).orElse(null);
     }
 
     /** 问答自身及所属单元的不可投放原因（不含计划层）。 */

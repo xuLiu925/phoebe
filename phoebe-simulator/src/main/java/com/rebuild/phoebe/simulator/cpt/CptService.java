@@ -1,7 +1,5 @@
 package com.rebuild.phoebe.simulator.cpt;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.rebuild.phoebe.common.BizException;
 import com.rebuild.phoebe.common.Evidence;
 import com.rebuild.phoebe.common.EvidenceLevel;
@@ -12,10 +10,10 @@ import com.rebuild.phoebe.domain.entity.ImpressionLog;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.entity.QuestionLibrary;
 import com.rebuild.phoebe.domain.enums.AuditStatus;
-import com.rebuild.phoebe.domain.mapper.ClickLogMapper;
-import com.rebuild.phoebe.domain.mapper.CptOrderMapper;
-import com.rebuild.phoebe.domain.mapper.ImpressionLogMapper;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
+import com.rebuild.phoebe.domain.repository.ClickLogRepository;
+import com.rebuild.phoebe.domain.repository.CptOrderRepository;
+import com.rebuild.phoebe.domain.repository.ImpressionLogRepository;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.service.AccountService;
 import com.rebuild.phoebe.domain.service.Guard;
 import com.rebuild.phoebe.domain.service.OpLogService;
@@ -59,10 +57,10 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Evidence(level = EvidenceLevel.CONFIRMED, note = "CPT 优先级与四条售卖规则为已确认；退款与多词命中规则为推测")
 public class CptService {
-    private final CptOrderMapper mapper;
-    private final QuestionAnswerMapper qaMapper;
-    private final ImpressionLogMapper impressionMapper;
-    private final ClickLogMapper clickMapper;
+    private final CptOrderRepository repository;
+    private final QuestionAnswerRepository qaRepository;
+    private final ImpressionLogRepository impressionRepository;
+    private final ClickLogRepository clickRepository;
     private final QuestionLibraryProvider library;
     private final AccountService accountService;
     private final Guard guard;
@@ -201,19 +199,19 @@ public class CptService {
             o.setTotalPrice(q.getDailyPrice().multiply(BigDecimal.valueOf(range.days())));
             o.setRefundAmount(BigDecimal.ZERO);
             o.setStatus(CptOrder.ACTIVE);
-            mapper.insert(o);
+            o = repository.save(o);
             created.add(o);
             opLog.log(o.getAccountId(), "CPT", o.getId(), "CREATE",
                     "「" + o.getKeyword() + "」" + range.toDateRangeString() + " 共 " + range.days() + " 天，扣款 "
                             + o.getTotalPrice()
                             + (biz.getIgnoredConflicts().isEmpty() ? "" : "（已忽略：" + String.join("；", biz.getIgnoredConflicts()) + "）"));
         }
-        return decorate(created.stream().map(o -> mapper.selectById(o.getId())).collect(Collectors.toList()));
+        return decorate(created.stream().map(o -> repository.findById(o.getId()).orElse(null)).collect(Collectors.toList()));
     }
 
     @Transactional
     public CptOrder cancel(Long id) {
-        CptOrder o = mapper.selectById(id);
+        CptOrder o = repository.findById(id).orElse(null);
         if (o == null) {
             throw BizException.notFound("CPT 订单");
         }
@@ -232,7 +230,7 @@ public class CptService {
         o.setStatus(CptOrder.CANCELED);
         o.setRefundAmount(refund);
         o.setCanceledAt(LocalDateTime.now());
-        mapper.updateById(o);
+        o = repository.save(o);
         accountService.refund(o.getAccountId(), refund, "取消 CPT 包词「" + o.getKeyword() + "」");
         opLog.log(o.getAccountId(), "CPT", id, "CANCEL", "退款 " + refund + "（" + refundDays + " 天）");
         return decorate(List.of(o)).get(0);
@@ -241,8 +239,7 @@ public class CptService {
     // ------------------------------------------------------------------ 查询
 
     public List<CptOrder> list(Long accountId) {
-        return decorate(mapper.selectList(new LambdaQueryWrapper<CptOrder>()
-                .eq(CptOrder::getAccountId, accountId).orderByDesc(CptOrder::getId)));
+        return decorate(repository.findByAccountIdOrderByIdDesc(accountId));
     }
 
     /** CPT 报告：按订单统计时间范围内的展现、点击（CPT 不进入 CPC 日报，单独统计）。 */
@@ -255,9 +252,8 @@ public class CptService {
             long imp = 0;
             long clk = 0;
             if (!f.isAfter(t)) {
-                imp = impressionMapper.selectCount(new LambdaQueryWrapper<ImpressionLog>()
-                        .eq(ImpressionLog::getCptOrderId, o.getId())
-                        .ge(ImpressionLog::getCreatedAt, f.atStartOfDay()).lt(ImpressionLog::getCreatedAt, t.plusDays(1).atStartOfDay()));
+                imp = impressionRepository.countByCptOrderIdAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(
+                        o.getId(), f.atStartOfDay(), t.plusDays(1).atStartOfDay());
                 clk = countClicks(o.getId(), f, t);
             }
             Map<String, Object> m = new LinkedHashMap<>();
@@ -277,14 +273,12 @@ public class CptService {
     }
 
     private long countClicks(Long orderId, LocalDate f, LocalDate t) {
-        List<Object> impIds = impressionMapper.selectObjs(new QueryWrapper<ImpressionLog>().select("id").eq("cpt_order_id", orderId));
+        List<Long> impIds = impressionRepository.findIdsByCptOrderId(orderId);
         if (impIds.isEmpty()) {
             return 0;
         }
-        return clickMapper.selectCount(new LambdaQueryWrapper<ClickLog>()
-                .in(ClickLog::getImpressionId, impIds)
-                .eq(ClickLog::getClickType, ClickLog.QA_ENTRY)
-                .ge(ClickLog::getCreatedAt, f.atStartOfDay()).lt(ClickLog::getCreatedAt, t.plusDays(1).atStartOfDay()));
+        return clickRepository.countByImpressionIdInAndClickTypeAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(
+                impIds, ClickLog.QA_ENTRY, f.atStartOfDay(), t.plusDays(1).atStartOfDay());
     }
 
     /**
@@ -296,9 +290,7 @@ public class CptService {
         if (q.isEmpty()) {
             return List.of();
         }
-        return mapper.selectList(new LambdaQueryWrapper<CptOrder>()
-                        .eq(CptOrder::getStatus, CptOrder.ACTIVE)
-                        .le(CptOrder::getStartDate, date).ge(CptOrder::getEndDate, date))
+        return repository.findByStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(CptOrder.ACTIVE, date, date)
                 .stream()
                 .filter(o -> q.contains(o.getKeywordNorm()))
                 .sorted(Comparator.comparingInt((CptOrder o) -> o.getKeywordNorm().length()).reversed().thenComparing(CptOrder::getId))
@@ -309,11 +301,10 @@ public class CptService {
 
     private List<CptOrder> overlapping(String norm, LocalDate start, LocalDate end, Long excludeId) {
         // 已取消的订单立即停止投放并释放排期
-        return mapper.selectList(new LambdaQueryWrapper<CptOrder>()
-                .eq(CptOrder::getKeywordNorm, norm)
-                .eq(CptOrder::getStatus, CptOrder.ACTIVE)
-                .le(CptOrder::getStartDate, end).ge(CptOrder::getEndDate, start)
-                .ne(excludeId != null, CptOrder::getId, excludeId));
+        return repository.findByKeywordNormAndStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(norm, CptOrder.ACTIVE, end, start)
+                .stream()
+                .filter(o -> excludeId == null || !excludeId.equals(o.getId()))
+                .collect(Collectors.toList());
     }
 
     private String normalizeKeyword(String keyword) {
@@ -353,7 +344,7 @@ public class CptService {
             return orders;
         }
         Set<Long> qaIds = orders.stream().map(CptOrder::getQaId).collect(Collectors.toSet());
-        Map<Long, String> questions = qaMapper.selectBatchIds(qaIds).stream()
+        Map<Long, String> questions = qaRepository.findAllById(qaIds).stream()
                 .collect(Collectors.toMap(QuestionAnswer::getId, QuestionAnswer::getQuestion));
         LocalDate today = LocalDate.now();
         for (CptOrder o : orders) {
@@ -367,7 +358,7 @@ public class CptService {
             } else {
                 o.setPhase("投放中");
             }
-            o.setImpressions(impressionMapper.selectCount(new LambdaQueryWrapper<ImpressionLog>().eq(ImpressionLog::getCptOrderId, o.getId())));
+            o.setImpressions(impressionRepository.countByCptOrderId(o.getId()));
             o.setClicks(countClicks(o.getId(), o.getStartDate(), o.getEndDate()));
         }
         return orders;

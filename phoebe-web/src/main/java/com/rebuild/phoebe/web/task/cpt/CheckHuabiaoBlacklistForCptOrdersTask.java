@@ -1,6 +1,5 @@
 package com.rebuild.phoebe.web.task.cpt;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
@@ -12,8 +11,8 @@ import com.rebuild.phoebe.domain.entity.CptOrder;
 import com.rebuild.phoebe.domain.enums.DecisionWordType;
 import com.rebuild.phoebe.domain.enums.HitBlackListMode;
 import com.rebuild.phoebe.domain.enums.WhiteListType;
-import com.rebuild.phoebe.domain.mapper.AccountMapper;
-import com.rebuild.phoebe.domain.mapper.CptOrderMapper;
+import com.rebuild.phoebe.domain.repository.AccountRepository;
+import com.rebuild.phoebe.domain.repository.CptOrderRepository;
 import com.rebuild.phoebe.domain.service.hialert.HiAlertType;
 import com.rebuild.phoebe.domain.service.hialert.PhoebeWarningAlertHelper;
 import com.rebuild.phoebe.domain.service.question.QuestionCheckService;
@@ -57,9 +56,9 @@ public class CheckHuabiaoBlacklistForCptOrdersTask implements ScheduledTask {
     private static final String FREEMARKER_DIR = "freemarker";
 
     @Autowired
-    private CptOrderMapper cptOrderMapper;
+    private CptOrderRepository cptOrderRepository;
     @Autowired
-    private AccountMapper accountMapper;
+    private AccountRepository accountRepository;
     @Autowired
     private WhiteListService whiteListService;
     @Autowired
@@ -85,9 +84,7 @@ public class CheckHuabiaoBlacklistForCptOrdersTask implements ScheduledTask {
     @Override
     public void execute(String[] args) {
         LocalDate today = LocalDate.now();
-        List<CptOrder> orders = cptOrderMapper.selectList(new LambdaQueryWrapper<CptOrder>()
-                .eq(CptOrder::getStatus, CptOrder.ACTIVE)
-                .ge(CptOrder::getEndDate, today));
+        List<CptOrder> orders = cptOrderRepository.findByStatusAndEndDateGreaterThanEqual(CptOrder.ACTIVE, today);
         log.info("cpt orders: {}", orders.size());
         if (orders.isEmpty()) {
             return;
@@ -169,7 +166,7 @@ public class CheckHuabiaoBlacklistForCptOrdersTask implements ScheduledTask {
         if (conflictOrders.isEmpty()) {
             return;
         }
-        Map<Long, String> accountNames = accountMapper.selectBatchIds(
+        Map<Long, String> accountNames = accountRepository.findAllById(
                         conflictOrders.stream().map(ConflictOrder::getAccountId).distinct().collect(Collectors.toList()))
                 .stream().collect(Collectors.toMap(Account::getId, Account::getCompanyName));
         Set<String> notifyAccountIds = Sets.newHashSet(whiteListService.getWhiteListValues(WhiteListType.CPT_NOTIFY_ACCOUNT_IDS));

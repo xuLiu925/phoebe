@@ -1,13 +1,12 @@
 package com.rebuild.phoebe.web.task.qa;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.google.common.collect.Lists;
 import com.rebuild.phoebe.domain.common.utils.JsonUtils;
 import com.rebuild.phoebe.domain.dto.QaAttachInfo;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.event.UpdateQaQualityEvent;
 import com.rebuild.phoebe.domain.event.listener.UpdateQaQualityListener;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.web.task.ScheduledTask;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
@@ -30,7 +29,7 @@ import java.util.stream.Collectors;
 @Service
 public class UpdateQaQualityTask implements ScheduledTask {
     @Autowired
-    private QuestionAnswerMapper qaMapper;
+    private QuestionAnswerRepository qaRepository;
     @Autowired
     private UpdateQaQualityListener updateQaQualityListener;
 
@@ -51,13 +50,11 @@ public class UpdateQaQualityTask implements ScheduledTask {
         if (request.getDaysBefore() != null) {
             LocalDateTime startCreateTime = LocalDateTime.now().minusDays(request.getDaysBefore());
             LocalDateTime endCreateTime = LocalDateTime.now().minusHours(1);
-            List<QuestionAnswer> qas = qaMapper.selectList(new LambdaQueryWrapper<QuestionAnswer>()
-                    .gt(QuestionAnswer::getCreatedAt, startCreateTime)
-                    .lt(QuestionAnswer::getCreatedAt, endCreateTime));
+            List<QuestionAnswer> qas = qaRepository.findByCreatedAtAfterAndCreatedAtBefore(startCreateTime, endCreateTime);
             updateQualityQaIds.addAll(withoutQuality(qas));
         }
         if (request.getQaIds() != null && !request.getQaIds().isEmpty()) {
-            updateQualityQaIds.addAll(withoutQuality(qaMapper.selectBatchIds(request.getQaIds())));
+            updateQualityQaIds.addAll(withoutQuality(qaRepository.findAllById(request.getQaIds())));
         }
         List<Long> ids = updateQualityQaIds.stream().distinct().collect(Collectors.toList());
         log.info("qa ids to update quality: {}", ids);

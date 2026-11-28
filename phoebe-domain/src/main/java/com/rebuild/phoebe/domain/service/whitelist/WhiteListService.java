@@ -1,9 +1,8 @@
 package com.rebuild.phoebe.domain.service.whitelist;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.rebuild.phoebe.domain.entity.WhiteListItem;
 import com.rebuild.phoebe.domain.enums.WhiteListType;
-import com.rebuild.phoebe.domain.mapper.WhiteListItemMapper;
+import com.rebuild.phoebe.domain.repository.WhiteListItemRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -14,21 +13,18 @@ import java.util.stream.Collectors;
 @Service
 public class WhiteListService {
     @Autowired
-    private WhiteListItemMapper whiteListItemMapper;
+    private WhiteListItemRepository whiteListItemRepository;
 
     public boolean isInWhiteList(Object value, WhiteListType type) {
         if (value == null) {
             return false;
         }
-        return whiteListItemMapper.selectCount(new LambdaQueryWrapper<WhiteListItem>()
-                .eq(WhiteListItem::getType, type)
-                .eq(WhiteListItem::getItemValue, String.valueOf(value))) > 0;
+        return whiteListItemRepository.existsByTypeAndItemValue(type, String.valueOf(value));
     }
 
     public List<WhiteListItem> getWhiteList(WhiteListType type) {
-        return whiteListItemMapper.selectList(new LambdaQueryWrapper<WhiteListItem>()
-                .eq(type != null, WhiteListItem::getType, type)
-                .orderByAsc(WhiteListItem::getId));
+        return type == null ? whiteListItemRepository.findAllByOrderByIdAsc()
+                : whiteListItemRepository.findByTypeOrderByIdAsc(type);
     }
 
     public List<String> getWhiteListValues(WhiteListType type) {
@@ -40,11 +36,11 @@ public class WhiteListService {
         item.setType(type);
         item.setItemValue(value.trim());
         item.setRemark(remark);
-        whiteListItemMapper.insert(item);
+        whiteListItemRepository.save(item);
         return item;
     }
 
     public void remove(Long id) {
-        whiteListItemMapper.deleteById(id);
+        whiteListItemRepository.deleteById(id);
     }
 }

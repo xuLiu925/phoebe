@@ -1,6 +1,9 @@
 package com.rebuild.phoebe.domain.entity;
 
-import com.baomidou.mybatisplus.annotation.TableName;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Table;
+import org.hibernate.annotations.DynamicInsert;
+import org.hibernate.annotations.DynamicUpdate;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -12,7 +15,10 @@ import java.time.LocalDate;
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
-@TableName("pb_huabiao_occupation")
+@Entity
+@Table(name = "pb_huabiao_occupation")
+@DynamicInsert
+@DynamicUpdate
 public class HuabiaoOccupation extends BaseEntity {
     /** 已售的词（小写）。 */
     private String word;

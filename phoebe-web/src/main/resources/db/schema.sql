@@ -16,7 +16,10 @@ CREATE TABLE IF NOT EXISTS pb_account (
     balance       DECIMAL(14, 2) NOT NULL DEFAULT 0 COMMENT '账户余额（模拟）',
     status        VARCHAR(16)    NOT NULL DEFAULT 'ACTIVE' COMMENT 'ACTIVE/DISABLED',
     created_at    DATETIME,
-    updated_at    DATETIME
+    updated_at    DATETIME,
+    version       INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator       VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater       VARCHAR(64)  COMMENT '最后修改人'
 );
 
 -- 操作用户
@@ -30,6 +33,9 @@ CREATE TABLE IF NOT EXISTS pb_user (
     status         VARCHAR(16)  NOT NULL DEFAULT 'ACTIVE',
     created_at     DATETIME,
     updated_at     DATETIME,
+    version        INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator        VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater        VARCHAR(64)  COMMENT '最后修改人',
     UNIQUE KEY uk_user_username (username)
 );
 
@@ -48,6 +54,9 @@ CREATE TABLE IF NOT EXISTS pb_plan (
     deleted           TINYINT       NOT NULL DEFAULT 0,
     created_at        DATETIME,
     updated_at        DATETIME,
+    version           INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator           VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater           VARCHAR(64)  COMMENT '最后修改人',
     KEY idx_plan_account (account_id)
 );
 
@@ -62,6 +71,9 @@ CREATE TABLE IF NOT EXISTS pb_unit (
     deleted     TINYINT      NOT NULL DEFAULT 0,
     created_at  DATETIME,
     updated_at  DATETIME,
+    version     INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator     VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater     VARCHAR(64)  COMMENT '最后修改人',
     KEY idx_unit_plan (plan_id)
 );
 
@@ -93,6 +105,9 @@ CREATE TABLE IF NOT EXISTS pb_question_answer (
     deleted        TINYINT      NOT NULL DEFAULT 0,
     created_at     DATETIME,
     updated_at     DATETIME,
+    version        INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator        VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater        VARCHAR(64)  COMMENT '最后修改人',
     KEY idx_qa_unit (unit_id),
     KEY idx_qa_account (account_id)
 );
@@ -114,6 +129,9 @@ CREATE TABLE IF NOT EXISTS pb_creative (
     deleted        TINYINT      NOT NULL DEFAULT 0,
     created_at     DATETIME,
     updated_at     DATETIME,
+    version        INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator        VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater        VARCHAR(64)  COMMENT '最后修改人',
     KEY idx_creative_unit (unit_id)
 );
 
@@ -137,6 +155,9 @@ CREATE TABLE IF NOT EXISTS pb_middle_page (
     deleted            TINYINT     NOT NULL DEFAULT 0,
     created_at         DATETIME,
     updated_at         DATETIME,
+    version            INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator            VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater            VARCHAR(64)  COMMENT '最后修改人',
     KEY idx_mp_plan (plan_id)
 );
 
@@ -154,6 +175,9 @@ CREATE TABLE IF NOT EXISTS pb_middle_page_version (
     audited_at      DATETIME,
     created_at      DATETIME,
     updated_at      DATETIME,
+    version         INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator         VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater         VARCHAR(64)  COMMENT '最后修改人',
     KEY idx_mpv_page (page_id)
 );
 
@@ -165,7 +189,10 @@ CREATE TABLE IF NOT EXISTS pb_enterprise_knowledge (
     content     TEXT         NOT NULL,
     deleted     TINYINT      NOT NULL DEFAULT 0,
     created_at  DATETIME,
-    updated_at  DATETIME
+    updated_at  DATETIME,
+    version     INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator     VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater     VARCHAR(64)  COMMENT '最后修改人'
 );
 
 -- 图片管理 [P:A]：系统推荐 + 本地上传，4 种尺寸裁剪（尺寸值 [U]）
@@ -180,7 +207,10 @@ CREATE TABLE IF NOT EXISTS pb_image_asset (
     crop_ratio  VARCHAR(16)  COMMENT '1:1 / 4:3 / 16:9 / 3:1（示例）',
     deleted     TINYINT      NOT NULL DEFAULT 0,
     created_at  DATETIME,
-    updated_at  DATETIME
+    updated_at  DATETIME,
+    version     INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator     VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater     VARCHAR(64)  COMMENT '最后修改人'
 );
 
 -- 审核任务（快照式审核）。审核存在 [P:B]，表结构 [U]
@@ -198,6 +228,9 @@ CREATE TABLE IF NOT EXISTS pb_audit_task (
     auditor_id        BIGINT,
     created_at        DATETIME,
     updated_at        DATETIME,
+    version           INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator           VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater           VARCHAR(64)  COMMENT '最后修改人',
     audited_at        DATETIME,
     KEY idx_audit_status (status)
 );
@@ -335,6 +368,9 @@ CREATE TABLE IF NOT EXISTS pb_cpt_order (
     canceled_at    DATETIME,
     created_at     DATETIME,
     updated_at     DATETIME,
+    version        INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator        VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater        VARCHAR(64)  COMMENT '最后修改人',
     KEY idx_cpt_keyword (keyword_norm, start_date, end_date),
     KEY idx_cpt_account (account_id)
 );
@@ -352,6 +388,9 @@ CREATE TABLE IF NOT EXISTS pb_decision_word (
     deleted     TINYINT      NOT NULL DEFAULT 0,
     created_at  DATETIME,
     updated_at  DATETIME,
+    version     INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator     VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater     VARCHAR(64)  COMMENT '最后修改人',
     KEY idx_dw_type (type)
 );
 
@@ -364,6 +403,9 @@ CREATE TABLE IF NOT EXISTS pb_white_list (
     deleted     TINYINT      NOT NULL DEFAULT 0,
     created_at  DATETIME,
     updated_at  DATETIME,
+    version     INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator     VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater     VARCHAR(64)  COMMENT '最后修改人',
     KEY idx_wl_type_value (type, item_value)
 );
 
@@ -376,6 +418,9 @@ CREATE TABLE IF NOT EXISTS pb_huabiao_occupation (
     source      VARCHAR(32)  NOT NULL DEFAULT '品专',
     created_at  DATETIME,
     updated_at  DATETIME,
+    version     INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator     VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater     VARCHAR(64)  COMMENT '最后修改人',
     KEY idx_hb_word (word, start_date, end_date)
 );
 
@@ -387,6 +432,9 @@ CREATE TABLE IF NOT EXISTS pb_alert (
     content     VARCHAR(2000) NOT NULL,
     created_at  DATETIME,
     updated_at  DATETIME,
+    version     INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator     VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater     VARCHAR(64)  COMMENT '最后修改人',
     KEY idx_alert_time (created_at)
 );
 
@@ -398,7 +446,10 @@ CREATE TABLE IF NOT EXISTS pb_mail_log (
     title       VARCHAR(255) NOT NULL,
     content     TEXT         NOT NULL,
     created_at  DATETIME,
-    updated_at  DATETIME
+    updated_at  DATETIME,
+    version     INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator     VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater     VARCHAR(64)  COMMENT '最后修改人'
 );
 
 -- 定时任务执行记录
@@ -412,5 +463,8 @@ CREATE TABLE IF NOT EXISTS pb_task_log (
     finished_at DATETIME,
     created_at  DATETIME,
     updated_at  DATETIME,
+    version     INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
+    creator     VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
+    updater     VARCHAR(64)  COMMENT '最后修改人',
     KEY idx_task_name (task_name, started_at)
 );

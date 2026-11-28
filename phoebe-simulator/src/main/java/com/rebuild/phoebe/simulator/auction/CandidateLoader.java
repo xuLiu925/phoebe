@@ -1,16 +1,15 @@
 package com.rebuild.phoebe.simulator.auction;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.rebuild.phoebe.domain.entity.Account;
 import com.rebuild.phoebe.domain.entity.MiddlePage;
 import com.rebuild.phoebe.domain.entity.Plan;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.entity.Unit;
 import com.rebuild.phoebe.domain.enums.Device;
-import com.rebuild.phoebe.domain.mapper.AccountMapper;
-import com.rebuild.phoebe.domain.mapper.PlanMapper;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
-import com.rebuild.phoebe.domain.mapper.UnitMapper;
+import com.rebuild.phoebe.domain.repository.AccountRepository;
+import com.rebuild.phoebe.domain.repository.PlanRepository;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
+import com.rebuild.phoebe.domain.repository.UnitRepository;
 import com.rebuild.phoebe.domain.service.EligibilityService;
 import com.rebuild.phoebe.domain.service.StatService;
 import com.rebuild.phoebe.domain.service.UnitService;
@@ -34,10 +33,10 @@ import java.util.stream.Collectors;
 @Component
 @RequiredArgsConstructor
 public class CandidateLoader {
-    private final QuestionAnswerMapper qaMapper;
-    private final UnitMapper unitMapper;
-    private final PlanMapper planMapper;
-    private final AccountMapper accountMapper;
+    private final QuestionAnswerRepository qaRepository;
+    private final UnitRepository unitRepository;
+    private final PlanRepository planRepository;
+    private final AccountRepository accountRepository;
     private final UnitService unitService;
     private final EligibilityService eligibility;
     private final StatService statService;
@@ -70,15 +69,15 @@ public class CandidateLoader {
     public Recall recall(String query, Device device, String region, String ip, java.time.LocalDateTime time, Long excludeQaId) {
         java.time.LocalDateTime at = time == null ? java.time.LocalDateTime.now() : time;
         Recall recall = new Recall();
-        List<QuestionAnswer> qas = qaMapper.selectList(new LambdaQueryWrapper<QuestionAnswer>());
+        List<QuestionAnswer> qas = qaRepository.findAll();
         if (qas.isEmpty()) {
             return recall;
         }
         Set<Long> unitIds = qas.stream().map(QuestionAnswer::getUnitId).collect(Collectors.toSet());
-        Map<Long, Unit> units = unitMapper.selectBatchIds(unitIds).stream().collect(Collectors.toMap(Unit::getId, Function.identity()));
-        Map<Long, Plan> plans = planMapper.selectBatchIds(qas.stream().map(QuestionAnswer::getPlanId).collect(Collectors.toSet()))
+        Map<Long, Unit> units = unitRepository.findAllById(unitIds).stream().collect(Collectors.toMap(Unit::getId, Function.identity()));
+        Map<Long, Plan> plans = planRepository.findAllById(qas.stream().map(QuestionAnswer::getPlanId).collect(Collectors.toSet()))
                 .stream().collect(Collectors.toMap(Plan::getId, Function.identity()));
-        Map<Long, Account> accounts = accountMapper.selectList(new LambdaQueryWrapper<>()).stream()
+        Map<Long, Account> accounts = accountRepository.findAll().stream()
                 .collect(Collectors.toMap(Account::getId, Function.identity()));
         Map<Long, List<String>> words = unitService.subscribeWordsByUnits(unitIds);
         Map<Long, List<String>> planBlockers = new HashMap<>();

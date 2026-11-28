@@ -1,15 +1,23 @@
 package com.rebuild.phoebe.domain.entity;
 
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Table;
+import org.hibernate.annotations.DynamicInsert;
+import org.hibernate.annotations.DynamicUpdate;
+import jakarta.persistence.Id;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
 import lombok.Data;
 
 /** 模拟问答知识库条目 [P:E 存在]，数据虚构。 */
 @Data
-@TableName("pb_question_library")
+@Entity
+@Table(name = "pb_question_library")
+@DynamicInsert
+@DynamicUpdate
 public class QuestionLibrary {
-    @TableId(type = IdType.AUTO)
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     private String question;
     private String answer;

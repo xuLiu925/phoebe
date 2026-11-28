@@ -1,6 +1,9 @@
 package com.rebuild.phoebe.domain.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.domain.Sort;
+import java.util.ArrayList;
 import com.rebuild.phoebe.common.BizException;
 import com.rebuild.phoebe.common.Evidence;
 import com.rebuild.phoebe.common.EvidenceLevel;
@@ -14,7 +17,7 @@ import com.rebuild.phoebe.domain.enums.AuditStatus;
 import com.rebuild.phoebe.domain.enums.AuditTargetType;
 import com.rebuild.phoebe.domain.enums.QaSource;
 import com.rebuild.phoebe.domain.enums.RunStatus;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.validate.QaCheckService;
 import com.rebuild.phoebe.domain.validate.dto.CheckResult;
 import com.rebuild.phoebe.domain.validate.dto.QaBizObject;
@@ -45,7 +48,7 @@ import java.util.Objects;
 @Service
 @RequiredArgsConstructor
 public class QaService implements AuditTargetHandler {
-    private final QuestionAnswerMapper mapper;
+    private final QuestionAnswerRepository repository;
     private final PhoebeRules rules;
     private final Guard guard;
     private final QaCheckService qaCheckService;
@@ -55,22 +58,41 @@ public class QaService implements AuditTargetHandler {
 
     public List<QuestionAnswer> list(Long unitId, AuditStatus auditStatus, String keyword) {
         guard.unit(unitId);
-        return mapper.selectList(new LambdaQueryWrapper<QuestionAnswer>()
-                .eq(QuestionAnswer::getUnitId, unitId)
-                .eq(auditStatus != null, QuestionAnswer::getAuditStatus, auditStatus)
-                .like(keyword != null && !keyword.isBlank(), QuestionAnswer::getQuestion, keyword)
-                .orderByDesc(QuestionAnswer::getId));
+        Specification<QuestionAnswer> spec = (root, q, cb) -> {
+            List<Predicate> ps = new ArrayList<>();
+            ps.add(cb.equal(root.get("unitId"), unitId));
+            if (auditStatus != null) {
+                ps.add(cb.equal(root.get("auditStatus"), auditStatus));
+            }
+            if (keyword != null && !keyword.isBlank()) {
+                ps.add(cb.like(root.get("question"), "%" + keyword + "%"));
+            }
+            return cb.and(ps.toArray(new Predicate[0]));
+        };
+        return repository.findAll(spec, Sort.by(Sort.Direction.DESC, "id"));
     }
 
     /** 账户级问答列表（推广管理“知识问答”层级 tab），可按计划/单元过滤。 */
     public List<QuestionAnswer> listByAccount(Long accountId, Long planId, Long unitId, AuditStatus auditStatus, String keyword) {
-        return mapper.selectList(new LambdaQueryWrapper<QuestionAnswer>()
-                .eq(QuestionAnswer::getAccountId, accountId)
-                .eq(planId != null, QuestionAnswer::getPlanId, planId)
-                .eq(unitId != null, QuestionAnswer::getUnitId, unitId)
-                .eq(auditStatus != null, QuestionAnswer::getAuditStatus, auditStatus)
-                .and(keyword != null && !keyword.isBlank(), w -> w.like(QuestionAnswer::getQuestion, keyword).or().like(QuestionAnswer::getAnswer, keyword))
-                .orderByDesc(QuestionAnswer::getId));
+        Specification<QuestionAnswer> spec = (root, q, cb) -> {
+            List<Predicate> ps = new ArrayList<>();
+            ps.add(cb.equal(root.get("accountId"), accountId));
+            if (planId != null) {
+                ps.add(cb.equal(root.get("planId"), planId));
+            }
+            if (unitId != null) {
+                ps.add(cb.equal(root.get("unitId"), unitId));
+            }
+            if (auditStatus != null) {
+                ps.add(cb.equal(root.get("auditStatus"), auditStatus));
+            }
+            if (keyword != null && !keyword.isBlank()) {
+                String like = "%" + keyword + "%";
+                ps.add(cb.or(cb.like(root.get("question"), like), cb.like(root.get("answer"), like)));
+            }
+            return cb.and(ps.toArray(new Predicate[0]));
+        };
+        return repository.findAll(spec, Sort.by(Sort.Direction.DESC, "id"));
     }
 
     public QuestionAnswer get(Long id) {
@@ -115,10 +137,10 @@ public class QaService implements AuditTargetHandler {
         qa.setAuditStatus(AuditStatus.PENDING);
         qa.setStatus(RunStatus.ACTIVE);
         qa.setAuditVersion(1);
-        mapper.insert(qa);
+        qa = repository.save(qa);
         submitAudit(qa);
         opLog.log(qa.getAccountId(), "QA", qa.getId(), "CREATE", qa.getQuestion());
-        return mapper.selectById(qa.getId());
+        return repository.findById(qa.getId()).orElse(null);
     }
 
     @Transactional
@@ -145,19 +167,19 @@ public class QaService implements AuditTargetHandler {
             qa.setAuditStatus(AuditStatus.PENDING);
             qa.setRejectReason(null);
         }
-        mapper.updateById(qa);
+        qa = repository.save(qa);
         if (contentChanged) {
             submitAudit(qa);
         }
         opLog.log(qa.getAccountId(), "QA", id, contentChanged ? "UPDATE_CONTENT" : "UPDATE_BID", req);
-        return mapper.selectById(id);
+        return repository.findById(id).orElse(null);
     }
 
     @Transactional
     public QuestionAnswer setStatus(Long id, RunStatus status) {
         QuestionAnswer qa = guard.qa(id);
         qa.setStatus(status);
-        mapper.updateById(qa);
+        qa = repository.save(qa);
         opLog.log(qa.getAccountId(), "QA", id, status == RunStatus.ACTIVE ? "ENABLE" : "PAUSE", null);
         return qa;
     }
@@ -165,7 +187,7 @@ public class QaService implements AuditTargetHandler {
     @Transactional
     public void delete(Long id) {
         QuestionAnswer qa = guard.qa(id);
-        mapper.deleteById(id);
+        repository.delete(qa);
         opLog.log(qa.getAccountId(), "QA", id, "DELETE", qa.getQuestion());
     }
 
@@ -263,11 +285,11 @@ public class QaService implements AuditTargetHandler {
 
     @Override
     public void onApproved(AuditTask task) {
-        QuestionAnswer qa = mapper.selectById(task.getTargetId());
+        QuestionAnswer qa = repository.findById(task.getTargetId()).orElse(null);
         if (qa != null && Objects.equals(qa.getAuditVersion(), task.getTargetVersion())) {
             qa.setAuditStatus(AuditStatus.APPROVED);
             qa.setRejectReason(null);
-            mapper.updateById(qa);
+            repository.save(qa);
             // 审核通过后异步计算质量分（事务提交后执行）
             eventPublisher.publishEvent(UpdateQaQualityEvent.builder().qaIds(List.of(qa.getId())).build());
         }
@@ -275,11 +297,11 @@ public class QaService implements AuditTargetHandler {
 
     @Override
     public void onRejected(AuditTask task, String reason) {
-        QuestionAnswer qa = mapper.selectById(task.getTargetId());
+        QuestionAnswer qa = repository.findById(task.getTargetId()).orElse(null);
         if (qa != null && Objects.equals(qa.getAuditVersion(), task.getTargetVersion())) {
             qa.setAuditStatus(AuditStatus.REJECTED);
             qa.setRejectReason(reason);
-            mapper.updateById(qa);
+            repository.save(qa);
         }
     }
 }

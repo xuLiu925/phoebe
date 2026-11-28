@@ -2,7 +2,7 @@ package com.rebuild.phoebe.domain.service.hialert;
 
 import com.rebuild.phoebe.domain.common.utils.JsonUtils;
 import com.rebuild.phoebe.domain.entity.Alert;
-import com.rebuild.phoebe.domain.mapper.AlertMapper;
+import com.rebuild.phoebe.domain.repository.AlertRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,7 +35,7 @@ public class PhoebeWarningAlertHelper {
     });
 
     @Autowired
-    private AlertMapper alertMapper;
+    private AlertRepository alertRepository;
     @Value("${phoebe.alert.webhook-url:}")
     private String webhookUrl;
     @Value("${spring.profiles.active:}")
@@ -60,7 +60,7 @@ public class PhoebeWarningAlertHelper {
             alert.setAlertType(type.name());
             alert.setLevel(level.name());
             alert.setContent(StringUtils.abbreviate(content, 2000));
-            alertMapper.insert(alert);
+            alertRepository.save(alert);
         } catch (Exception e) {
             log.error("save alert failed", e);
         }

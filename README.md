@@ -22,7 +22,7 @@
 
 ## 快速开始
 
-需要 JDK 17+、Maven 3.9+；只有修改前端时才需要 Node 18+。技术栈对齐原项目升级后的版本：Java 17、Spring Boot 3.2、Spring Cloud 2023.0、Undertow（见 docs/03 B 节）。
+需要 JDK 17+、Maven 3.9+；只有修改前端时才需要 Node 18+。技术栈对齐原项目升级后的版本：Java 17、Spring Boot 3.2、Spring Cloud 2023.0、Undertow，持久层为 Spring Data JPA / Hibernate 6（见 docs/03 B 节）。
 
 ```powershell
 mvn -q install -DskipTests
@@ -49,7 +49,7 @@ Swagger：http://localhost:8080/swagger-ui.html
 ```
 phoebe-rebuild/
 ├── phoebe-common/      Result、异常、@Evidence 证据等级注解、文本规则（汉字计2字符、连续标点）
-├── phoebe-domain/      实体、Mapper、业务服务（账户/计划/单元/问答/创意/中间页/审核/报表/资源）、PhoebeRules 规则配置
+├── phoebe-domain/      JPA 实体与 Spring Data 仓储、业务服务（账户/计划/单元/问答/创意/中间页/审核/报表/资源）、PhoebeRules 规则配置
 ├── phoebe-simulator/   模拟投放：问答知识库推荐、触发词匹配、GSP 竞价、CPC 计费、出价助手、智能引导
 ├── phoebe-web/         Spring Boot 启动模块：REST 控制器、JWT 安全、SQL 脚本、测试；static/ 为前端构建产物
 ├── phoebe-ui/          Vue 3 + Element Plus 管理后台源码

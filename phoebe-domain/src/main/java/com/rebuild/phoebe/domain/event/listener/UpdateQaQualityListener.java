@@ -1,11 +1,13 @@
 package com.rebuild.phoebe.domain.event.listener;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import com.rebuild.phoebe.common.TextRules;
 import com.rebuild.phoebe.domain.common.utils.JsonUtils;
 import com.rebuild.phoebe.domain.dto.QaAttachInfo;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.event.UpdateQaQualityEvent;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.service.ContentChecker;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,9 +32,11 @@ import java.util.Optional;
 @Service
 public class UpdateQaQualityListener {
     @Autowired
-    private QuestionAnswerMapper qaMapper;
+    private QuestionAnswerRepository qaRepository;
     @Autowired
     private ContentChecker contentChecker;
+    @PersistenceContext
+    private EntityManager entityManager;
 
     @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
@@ -47,17 +51,19 @@ public class UpdateQaQualityListener {
             return 0;
         }
         int updated = 0;
-        for (QuestionAnswer qa : qaMapper.selectBatchIds(event.getQaIds())) {
+        for (QuestionAnswer qa : qaRepository.findAllById(event.getQaIds())) {
             QaAttachInfo info = Optional.ofNullable(JsonUtils.fromJson(qa.getAttachInfo(), QaAttachInfo.class))
                     .orElseGet(QaAttachInfo::new);
             List<String> reasons = new ArrayList<>();
             info.setQuality(calculate(qa, reasons));
             info.setQualityReason(String.join("；", reasons));
             info.setQualityTime(LocalDateTime.now());
-            QuestionAnswer patch = new QuestionAnswer();
-            patch.setId(qa.getId());
-            patch.setAttachInfo(JsonUtils.toJson(info));
-            qaMapper.updateById(patch);
+            // 只写 attach_info 一列（不动乐观锁版本），异步执行时不会与用户编辑冲突
+            qaRepository.updateAttachInfo(qa.getId(), JsonUtils.toJson(info), LocalDateTime.now());
+            if (entityManager.contains(qa)) {
+                // 同步调用且处于外层事务中时，让持久化上下文里的实体读到新值
+                entityManager.refresh(qa);
+            }
             updated++;
         }
         log.info("update qa quality finished, updated: {}", updated);

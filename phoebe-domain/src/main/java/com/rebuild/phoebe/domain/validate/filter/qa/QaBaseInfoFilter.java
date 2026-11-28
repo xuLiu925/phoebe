@@ -4,7 +4,7 @@ import com.github.houbb.opencc4j.util.ZhConverterUtil;
 import com.rebuild.phoebe.domain.config.PhoebeRules;
 import com.rebuild.phoebe.domain.entity.Plan;
 import com.rebuild.phoebe.domain.enums.QaSource;
-import com.rebuild.phoebe.domain.mapper.PlanMapper;
+import com.rebuild.phoebe.domain.repository.PlanRepository;
 import com.rebuild.phoebe.domain.validate.base.AbstractCheckFilter;
 import com.rebuild.phoebe.domain.validate.base.ErrorCode;
 import com.rebuild.phoebe.domain.validate.dto.BizError;
@@ -44,7 +44,7 @@ public class QaBaseInfoFilter extends AbstractCheckFilter<QaBizObject> {
     private static final Set<QaSource> SKIP_HTML_CHECK_SOURCES = Sets.newHashSet(QaSource.QUALITY, QaSource.IMPORT);
 
     @Autowired
-    private PlanMapper planMapper;
+    private PlanRepository planRepository;
     @Autowired
     private PhoebeRules rules;
 
@@ -154,7 +154,7 @@ public class QaBaseInfoFilter extends AbstractCheckFilter<QaBizObject> {
                     "出价需在 " + rules.getBidMin() + "~" + rules.getBidMax() + " 元之间"));
             return false;
         }
-        Plan plan = planId == null ? null : planMapper.selectById(planId);
+        Plan plan = planId == null ? null : planRepository.findById(planId).orElse(null);
         if (plan == null || plan.getMobileBidRatio() == null) {
             return true;
         }

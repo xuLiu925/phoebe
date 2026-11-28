@@ -1,10 +1,9 @@
 package com.rebuild.phoebe.domain.validate.filter.qa;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.rebuild.phoebe.domain.config.PhoebeRules;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.enums.QaSource;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.validate.base.AbstractCheckFilter;
 import com.rebuild.phoebe.domain.validate.base.ErrorCode;
 import com.rebuild.phoebe.domain.validate.dto.BizError;
@@ -29,7 +28,7 @@ import java.util.Set;
 @Service
 public class QaCountFilter extends AbstractCheckFilter<QaBizObject> {
     @Autowired
-    private QuestionAnswerMapper qaMapper;
+    private QuestionAnswerRepository qaRepository;
     @Autowired
     private PhoebeRules rules;
 
@@ -55,8 +54,7 @@ public class QaCountFilter extends AbstractCheckFilter<QaBizObject> {
                 continue;
             }
             if (!unitIdToCount.containsKey(unitId)) {
-                long cnt = qaMapper.selectCount(new LambdaQueryWrapper<QuestionAnswer>()
-                        .eq(QuestionAnswer::getUnitId, unitId));
+                long cnt = qaRepository.countByUnitId(unitId);
                 unitIdToCount.put(unitId, (int) cnt + 1);
             } else {
                 unitIdToCount.put(unitId, unitIdToCount.get(unitId) + 1);

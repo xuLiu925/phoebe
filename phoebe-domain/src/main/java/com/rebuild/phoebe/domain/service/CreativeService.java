@@ -1,6 +1,8 @@
 package com.rebuild.phoebe.domain.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.domain.Sort;
 import com.rebuild.phoebe.common.BizException;
 import com.rebuild.phoebe.domain.config.PhoebeRules;
 import com.rebuild.phoebe.domain.dto.CreativeRequest;
@@ -13,10 +15,10 @@ import com.rebuild.phoebe.domain.entity.Unit;
 import com.rebuild.phoebe.domain.enums.AuditStatus;
 import com.rebuild.phoebe.domain.enums.AuditTargetType;
 import com.rebuild.phoebe.domain.enums.RunStatus;
-import com.rebuild.phoebe.domain.mapper.AccountMapper;
-import com.rebuild.phoebe.domain.mapper.CreativeMapper;
-import com.rebuild.phoebe.domain.mapper.CreativeQaRelMapper;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
+import com.rebuild.phoebe.domain.repository.AccountRepository;
+import com.rebuild.phoebe.domain.repository.CreativeRepository;
+import com.rebuild.phoebe.domain.repository.CreativeQaRelRepository;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,10 +40,10 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class CreativeService implements AuditTargetHandler {
-    private final CreativeMapper mapper;
-    private final CreativeQaRelMapper relMapper;
-    private final QuestionAnswerMapper qaMapper;
-    private final AccountMapper accountMapper;
+    private final CreativeRepository repository;
+    private final CreativeQaRelRepository relRepository;
+    private final QuestionAnswerRepository qaRepository;
+    private final AccountRepository accountRepository;
     private final PhoebeRules rules;
     private final Guard guard;
     private final ContentChecker checker;
@@ -50,17 +52,24 @@ public class CreativeService implements AuditTargetHandler {
 
     public List<Creative> list(Long unitId) {
         guard.unit(unitId);
-        List<Creative> list = mapper.selectList(new LambdaQueryWrapper<Creative>().eq(Creative::getUnitId, unitId).orderByDesc(Creative::getId));
+        List<Creative> list = repository.findByUnitIdOrderByIdDesc(unitId);
         list.forEach(c -> c.setQaIds(qaIds(c.getId())));
         return list;
     }
 
     public List<Creative> listByAccount(Long accountId, Long planId, Long unitId) {
-        List<Creative> list = mapper.selectList(new LambdaQueryWrapper<Creative>()
-                .eq(Creative::getAccountId, accountId)
-                .eq(planId != null, Creative::getPlanId, planId)
-                .eq(unitId != null, Creative::getUnitId, unitId)
-                .orderByDesc(Creative::getId));
+        Specification<Creative> spec = (root, q, cb) -> {
+            List<Predicate> ps = new ArrayList<>();
+            ps.add(cb.equal(root.get("accountId"), accountId));
+            if (planId != null) {
+                ps.add(cb.equal(root.get("planId"), planId));
+            }
+            if (unitId != null) {
+                ps.add(cb.equal(root.get("unitId"), unitId));
+            }
+            return cb.and(ps.toArray(new Predicate[0]));
+        };
+        List<Creative> list = repository.findAll(spec, Sort.by(Sort.Direction.DESC, "id"));
         list.forEach(c -> c.setQaIds(qaIds(c.getId())));
         return list;
     }
@@ -72,7 +81,7 @@ public class CreativeService implements AuditTargetHandler {
     }
 
     private List<Long> qaIds(Long creativeId) {
-        return relMapper.selectList(new LambdaQueryWrapper<CreativeQaRel>().eq(CreativeQaRel::getCreativeId, creativeId))
+        return relRepository.findByCreativeId(creativeId)
                 .stream().map(CreativeQaRel::getQaId).collect(Collectors.toList());
     }
 
@@ -91,7 +100,7 @@ public class CreativeService implements AuditTargetHandler {
         c.setAuditStatus(AuditStatus.PENDING);
         c.setStatus(RunStatus.ACTIVE);
         c.setAuditVersion(1);
-        mapper.insert(c);
+        c = repository.save(c);
         replaceQas(c, req.getQaIds());
         submitAudit(c);
         opLog.log(c.getAccountId(), "CREATIVE", c.getId(), "CREATE", req);
@@ -115,7 +124,7 @@ public class CreativeService implements AuditTargetHandler {
             c.setAuditVersion(c.getAuditVersion() + 1);
             c.setAuditStatus(AuditStatus.PENDING);
             c.setRejectReason(null);
-            mapper.updateById(c);
+            c = repository.save(c);
             submitAudit(c);
         }
         if (req.getQaIds() != null) {
@@ -134,19 +143,19 @@ public class CreativeService implements AuditTargetHandler {
     }
 
     private void replaceQas(Creative c, List<Long> qaIds) {
-        relMapper.delete(new LambdaQueryWrapper<CreativeQaRel>().eq(CreativeQaRel::getCreativeId, c.getId()));
+        relRepository.deleteByCreativeId(c.getId());
         if (qaIds == null) {
             return;
         }
         for (Long qaId : new LinkedHashSet<>(qaIds)) {
-            QuestionAnswer qa = qaMapper.selectById(qaId);
+            QuestionAnswer qa = qaRepository.findById(qaId).orElse(null);
             if (qa == null || !Objects.equals(qa.getUnitId(), c.getUnitId())) {
                 throw BizException.badRequest("只能关联同一单元下的问答：" + qaId);
             }
             CreativeQaRel rel = new CreativeQaRel();
             rel.setCreativeId(c.getId());
             rel.setQaId(qaId);
-            relMapper.insert(rel);
+            relRepository.save(rel);
         }
     }
 
@@ -154,7 +163,7 @@ public class CreativeService implements AuditTargetHandler {
     public Creative setStatus(Long id, RunStatus status) {
         Creative c = guard.creative(id);
         c.setStatus(status);
-        mapper.updateById(c);
+        c = repository.save(c);
         opLog.log(c.getAccountId(), "CREATIVE", id, status.name(), null);
         return c;
     }
@@ -162,8 +171,8 @@ public class CreativeService implements AuditTargetHandler {
     @Transactional
     public void delete(Long id) {
         Creative c = guard.creative(id);
-        relMapper.delete(new LambdaQueryWrapper<CreativeQaRel>().eq(CreativeQaRel::getCreativeId, id));
-        mapper.deleteById(id);
+        relRepository.deleteByCreativeId(id);
+        repository.delete(c);
         opLog.log(c.getAccountId(), "CREATIVE", id, "DELETE", c.getTitle());
     }
 
@@ -173,7 +182,7 @@ public class CreativeService implements AuditTargetHandler {
     }
 
     private void submitAudit(Creative c) {
-        Account account = accountMapper.selectById(c.getAccountId());
+        Account account = accountRepository.findById(c.getAccountId()).orElse(null);
         List<String> urls = new ArrayList<>();
         urls.add(c.getTargetUrl());
         Map<String, Object> snap = new LinkedHashMap<>();
@@ -192,21 +201,21 @@ public class CreativeService implements AuditTargetHandler {
 
     @Override
     public void onApproved(AuditTask task) {
-        Creative c = mapper.selectById(task.getTargetId());
+        Creative c = repository.findById(task.getTargetId()).orElse(null);
         if (c != null && Objects.equals(c.getAuditVersion(), task.getTargetVersion())) {
             c.setAuditStatus(AuditStatus.APPROVED);
             c.setRejectReason(null);
-            mapper.updateById(c);
+            repository.save(c);
         }
     }
 
     @Override
     public void onRejected(AuditTask task, String reason) {
-        Creative c = mapper.selectById(task.getTargetId());
+        Creative c = repository.findById(task.getTargetId()).orElse(null);
         if (c != null && Objects.equals(c.getAuditVersion(), task.getTargetVersion())) {
             c.setAuditStatus(AuditStatus.REJECTED);
             c.setRejectReason(reason);
-            mapper.updateById(c);
+            repository.save(c);
         }
     }
 }

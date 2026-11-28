@@ -7,7 +7,7 @@ import com.rebuild.phoebe.domain.entity.ImpressionLog;
 import com.rebuild.phoebe.domain.entity.QuestionLibrary;
 import com.rebuild.phoebe.domain.enums.Channel;
 import com.rebuild.phoebe.domain.enums.Device;
-import com.rebuild.phoebe.domain.mapper.ImpressionLogMapper;
+import com.rebuild.phoebe.domain.repository.ImpressionLogRepository;
 import com.rebuild.phoebe.domain.service.StatService;
 import com.rebuild.phoebe.simulator.SimulatorProperties;
 import com.rebuild.phoebe.simulator.auction.AuctionEngine;
@@ -48,15 +48,15 @@ public class SearchSimulator {
     private final CandidateLoader loader;
     private final AuctionEngine auctionEngine;
     private final QuestionLibraryProvider library;
-    private final ImpressionLogMapper impressionMapper;
+    private final ImpressionLogRepository impressionRepository;
     private final StatService statService;
     private final SimulatorProperties props;
     private final com.rebuild.phoebe.simulator.cpt.CptService cptService;
     private final com.rebuild.phoebe.domain.service.EligibilityService eligibility;
-    private final com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper qaMapper;
-    private final com.rebuild.phoebe.domain.mapper.UnitMapper unitMapper;
-    private final com.rebuild.phoebe.domain.mapper.PlanMapper planMapper;
-    private final com.rebuild.phoebe.domain.mapper.AccountMapper accountMapper;
+    private final com.rebuild.phoebe.domain.repository.QuestionAnswerRepository qaRepository;
+    private final com.rebuild.phoebe.domain.repository.UnitRepository unitRepository;
+    private final com.rebuild.phoebe.domain.repository.PlanRepository planRepository;
+    private final com.rebuild.phoebe.domain.repository.AccountRepository accountRepository;
 
     @Data
     public static class SearchRequest {
@@ -185,7 +185,7 @@ public class SearchSimulator {
             imp.setMatchType(c.getMatchType());
             imp.setBillingType("CPC");
             imp.setClicked(false);
-            impressionMapper.insert(imp);
+            impressionRepository.save(imp);
             statService.addQa(c.getQa(), req.getDevice(), req.getChannel(), req.getRegion(), LocalDate.now(), 1, 0, BigDecimal.ZERO);
 
             Item it = new Item();
@@ -223,10 +223,10 @@ public class SearchSimulator {
      */
     private CptHit resolveCpt(String query, LocalDate date, List<CandidateLoader.Excluded> excluded) {
         for (CptOrder o : cptService.matching(query, date)) {
-            QuestionAnswer qa = qaMapper.selectById(o.getQaId());
-            Unit unit = qa == null ? null : unitMapper.selectById(qa.getUnitId());
-            Plan plan = qa == null ? null : planMapper.selectById(qa.getPlanId());
-            Account account = accountMapper.selectById(o.getAccountId());
+            QuestionAnswer qa = qaRepository.findById(o.getQaId()).orElse(null);
+            Unit unit = qa == null ? null : unitRepository.findById(qa.getUnitId()).orElse(null);
+            Plan plan = qa == null ? null : planRepository.findById(qa.getPlanId()).orElse(null);
+            Account account = accountRepository.findById(o.getAccountId()).orElse(null);
             List<String> reasons = new ArrayList<>();
             MiddlePage mp = null;
             if (qa == null || unit == null || plan == null) {
@@ -277,7 +277,7 @@ public class SearchSimulator {
         imp.setBillingType("CPT");
         imp.setCptOrderId(hit.order.getId());
         imp.setClicked(false);
-        impressionMapper.insert(imp);
+        impressionRepository.save(imp);
 
         Map<String, Object> info = new LinkedHashMap<>();
         info.put("orderId", hit.order.getId());

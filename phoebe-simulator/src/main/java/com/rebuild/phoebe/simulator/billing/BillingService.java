@@ -6,9 +6,9 @@ import com.rebuild.phoebe.common.EvidenceLevel;
 import com.rebuild.phoebe.domain.entity.ClickLog;
 import com.rebuild.phoebe.domain.entity.ImpressionLog;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
-import com.rebuild.phoebe.domain.mapper.ClickLogMapper;
-import com.rebuild.phoebe.domain.mapper.ImpressionLogMapper;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
+import com.rebuild.phoebe.domain.repository.ClickLogRepository;
+import com.rebuild.phoebe.domain.repository.ImpressionLogRepository;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.service.AccountService;
 import com.rebuild.phoebe.domain.service.MiddlePageService;
 import com.rebuild.phoebe.domain.service.StatService;
@@ -30,9 +30,9 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class BillingService {
-    private final ImpressionLogMapper impressionMapper;
-    private final ClickLogMapper clickMapper;
-    private final QuestionAnswerMapper qaMapper;
+    private final ImpressionLogRepository impressionRepository;
+    private final ClickLogRepository clickRepository;
+    private final QuestionAnswerRepository qaRepository;
     private final AccountService accountService;
     private final StatService statService;
     private final MiddlePageService middlePageService;
@@ -41,7 +41,7 @@ public class BillingService {
     @Transactional
     @Evidence(level = EvidenceLevel.PUBLIC, source = "B,C", note = "问答入口点击收费")
     public Map<String, Object> clickEntry(Long impressionId) {
-        ImpressionLog imp = impressionMapper.selectById(impressionId);
+        ImpressionLog imp = impressionRepository.findById(impressionId).orElse(null);
         if (imp == null) {
             throw BizException.notFound("展现记录");
         }
@@ -51,7 +51,7 @@ public class BillingService {
         if (!duplicate && cpt) {
             // [C] CPT 已按天预付，点击只记录不扣费；不计入 CPC 日报（CPT 单独统计）
             imp.setClicked(true);
-            impressionMapper.updateById(imp);
+            impressionRepository.save(imp);
             ClickLog log = new ClickLog();
             log.setImpressionId(imp.getId());
             log.setAccountId(imp.getAccountId());
@@ -64,11 +64,11 @@ public class BillingService {
             log.setClickType(ClickLog.QA_ENTRY);
             log.setTarget("CPT");
             log.setChargePrice(BigDecimal.ZERO);
-            clickMapper.insert(log);
+            clickRepository.save(log);
         } else if (!duplicate) {
             charged = accountService.deduct(imp.getAccountId(), imp.getChargePrice());
             imp.setClicked(true);
-            impressionMapper.updateById(imp);
+            impressionRepository.save(imp);
             ClickLog log = new ClickLog();
             log.setImpressionId(imp.getId());
             log.setAccountId(imp.getAccountId());
@@ -80,8 +80,8 @@ public class BillingService {
             log.setChannel(imp.getChannel());
             log.setClickType(ClickLog.QA_ENTRY);
             log.setChargePrice(charged);
-            clickMapper.insert(log);
-            QuestionAnswer qa = qaMapper.selectById(imp.getQaId());
+            clickRepository.save(log);
+            QuestionAnswer qa = qaRepository.findById(imp.getQaId()).orElse(null);
             if (qa != null) {
                 statService.addQa(qa, imp.getDevice(), imp.getChannel(), imp.getRegion(), LocalDate.now(), 0, 1, charged);
             }
@@ -103,7 +103,7 @@ public class BillingService {
     @Transactional
     @Evidence(level = EvidenceLevel.PUBLIC, source = "B,C", note = "中间页内点击不收费")
     public Map<String, Object> clickInner(Long impressionId, String target) {
-        ImpressionLog imp = impressionMapper.selectById(impressionId);
+        ImpressionLog imp = impressionRepository.findById(impressionId).orElse(null);
         if (imp == null) {
             throw BizException.notFound("展现记录");
         }
@@ -119,7 +119,7 @@ public class BillingService {
         log.setClickType(ClickLog.MIDDLE_PAGE_INNER);
         log.setTarget(target);
         log.setChargePrice(BigDecimal.ZERO);
-        clickMapper.insert(log);
+        clickRepository.save(log);
         statService.addMiddlePage(imp.getAccountId(), imp.getPlanId(), imp.getMiddlePageId(), imp.getDevice(), imp.getChannel(), imp.getRegion(), LocalDate.now(), 0, 1);
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("charged", BigDecimal.ZERO);

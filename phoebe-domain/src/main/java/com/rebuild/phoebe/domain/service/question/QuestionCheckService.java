@@ -1,10 +1,9 @@
 package com.rebuild.phoebe.domain.service.question;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.rebuild.phoebe.domain.entity.DecisionWord;
 import com.rebuild.phoebe.domain.enums.DecisionWordType;
 import com.rebuild.phoebe.domain.enums.HitBlackListMode;
-import com.rebuild.phoebe.domain.mapper.DecisionWordMapper;
+import com.rebuild.phoebe.domain.repository.DecisionWordRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -20,7 +19,7 @@ import java.util.stream.Collectors;
 @Service
 public class QuestionCheckService {
     @Autowired
-    private DecisionWordMapper decisionWordMapper;
+    private DecisionWordRepository decisionWordRepository;
 
     /** 问题 → 是否命中。 */
     public Map<String, Boolean> checkQuestionHitKeywordBlackList(List<String> questions, DecisionWordType type,
@@ -34,8 +33,7 @@ public class QuestionCheckService {
     /** 问题 → 命中的黑名单词（未命中不放入）。 */
     public Map<String, String> checkKeywordBlackList(List<String> questions, DecisionWordType type,
                                                      HitBlackListMode mode) {
-        List<String> words = decisionWordMapper.selectList(new LambdaQueryWrapper<DecisionWord>()
-                        .eq(DecisionWord::getType, type))
+        List<String> words = decisionWordRepository.findByType(type)
                 .stream().map(w -> norm(w.getWord())).filter(w -> !w.isEmpty()).collect(Collectors.toList());
         Map<String, String> result = new LinkedHashMap<>();
         for (String q : questions) {

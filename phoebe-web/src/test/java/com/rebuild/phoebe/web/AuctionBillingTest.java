@@ -4,8 +4,8 @@ import com.rebuild.phoebe.domain.entity.Plan;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.enums.Channel;
 import com.rebuild.phoebe.domain.enums.Device;
-import com.rebuild.phoebe.domain.mapper.PlanMapper;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
+import com.rebuild.phoebe.domain.repository.PlanRepository;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.service.AccountService;
 import com.rebuild.phoebe.domain.service.MiddlePageService;
 import com.rebuild.phoebe.domain.service.StatService;
@@ -34,8 +34,8 @@ class AuctionBillingTest extends TestSupport {
     @Autowired AccountService accountService;
     @Autowired MiddlePageService middlePageService;
     @Autowired StatService statService;
-    @Autowired PlanMapper planMapper;
-    @Autowired QuestionAnswerMapper qaMapper;
+    @Autowired PlanRepository planRepository;
+    @Autowired QuestionAnswerRepository qaRepository;
 
     private static Candidate cand(long qaId, long accountId, String eBid, double q) {
         Candidate c = new Candidate();
@@ -86,7 +86,7 @@ class AuctionBillingTest extends TestSupport {
         SearchSimulator.Item ad = r.getItems().stream().filter(i -> "AD".equals(i.getType())).findFirst().orElseThrow();
 
         BigDecimal before = accountService.get(1L).getBalance();
-        Long winnerAccount = qaMapper.selectById(ad.getQaId()).getAccountId();
+        Long winnerAccount = qaRepository.findById(ad.getQaId()).orElse(null).getAccountId();
         BigDecimal winnerBefore = accountService.get(winnerAccount).getBalance();
         Map<String, Object> click = billing.clickEntry(ad.getImpressionId());
         BigDecimal charged = (BigDecimal) click.get("charged");
@@ -109,10 +109,10 @@ class AuctionBillingTest extends TestSupport {
 
     @Test
     void budgetExhaustedMeansExcluded() {
-        Plan p = planMapper.selectById(1L);
+        Plan p = planRepository.findById(1L).orElseThrow();
         p.setBudget(new BigDecimal("50"));
-        planMapper.updateById(p);
-        QuestionAnswer qa = qaMapper.selectById(1L);
+        planRepository.save(p);
+        QuestionAnswer qa = qaRepository.findById(1L).orElseThrow();
         statService.addQa(qa, Device.PC, LocalDate.now(), 0, 10, new BigDecimal("60"));
         SearchSimulator.SearchResult r = run("眼霜什么牌子好", Device.PC);
         assertThat(r.getExcluded()).anyMatch(e -> e.getQaId() == 1L && e.getReasons().contains("今日预算已用完"));

@@ -1,7 +1,7 @@
 package com.rebuild.phoebe.domain.common.utils;
 
 import com.rebuild.phoebe.domain.entity.MailLog;
-import com.rebuild.phoebe.domain.mapper.MailLogMapper;
+import com.rebuild.phoebe.domain.repository.MailLogRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -15,7 +15,7 @@ import java.util.List;
 @Component
 public class MailUtils {
     @Autowired
-    private MailLogMapper mailLogMapper;
+    private MailLogRepository mailLogRepository;
 
     public void sendHtmlMail(String from, List<String> to, String title, String htmlContent) {
         MailLog mail = new MailLog();
@@ -23,7 +23,7 @@ public class MailUtils {
         mail.setMailTo(String.join(",", to));
         mail.setTitle(title);
         mail.setContent(htmlContent);
-        mailLogMapper.insert(mail);
+        mailLogRepository.save(mail);
         log.info("mail saved to outbox, id: {}, to: {}, title: {}", mail.getId(), to, title);
     }
 }

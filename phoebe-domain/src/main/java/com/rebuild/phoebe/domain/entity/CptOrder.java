@@ -1,7 +1,10 @@
 package com.rebuild.phoebe.domain.entity;
 
-import com.baomidou.mybatisplus.annotation.TableField;
-import com.baomidou.mybatisplus.annotation.TableName;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Table;
+import org.hibernate.annotations.DynamicInsert;
+import org.hibernate.annotations.DynamicUpdate;
+import jakarta.persistence.Transient;
 import com.rebuild.phoebe.common.Evidence;
 import com.rebuild.phoebe.common.EvidenceLevel;
 import lombok.Data;
@@ -20,7 +23,10 @@ import java.time.LocalDateTime;
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
-@TableName("pb_cpt_order")
+@Entity
+@Table(name = "pb_cpt_order")
+@DynamicInsert
+@DynamicUpdate
 @Evidence(level = EvidenceLevel.CONFIRMED, note = "CPT 存在且同词优先于 CPC；售卖细节为已确认的产品规则；表结构为新建实现")
 public class CptOrder extends BaseEntity {
     public static final String ACTIVE = "ACTIVE";
@@ -41,12 +47,12 @@ public class CptOrder extends BaseEntity {
     private LocalDateTime canceledAt;
 
     /** 展示用状态：待开始 / 投放中 / 已结束 / 已取消（非表字段）。 */
-    @TableField(exist = false)
+    @Transient
     private String phase;
-    @TableField(exist = false)
+    @Transient
     private String question;
-    @TableField(exist = false)
+    @Transient
     private Long impressions;
-    @TableField(exist = false)
+    @Transient
     private Long clicks;
 }

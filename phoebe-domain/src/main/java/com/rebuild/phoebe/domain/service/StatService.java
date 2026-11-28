@@ -1,15 +1,12 @@
 package com.rebuild.phoebe.domain.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.rebuild.phoebe.domain.entity.DailyStat;
 import com.rebuild.phoebe.domain.entity.MpDailyStat;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.enums.Channel;
 import com.rebuild.phoebe.domain.enums.Device;
-import com.rebuild.phoebe.domain.mapper.DailyStatMapper;
-import com.rebuild.phoebe.domain.mapper.MpDailyStatMapper;
+import com.rebuild.phoebe.domain.repository.DailyStatRepository;
+import com.rebuild.phoebe.domain.repository.MpDailyStatRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -22,8 +19,8 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class StatService {
-    private final DailyStatMapper statMapper;
-    private final MpDailyStatMapper mpStatMapper;
+    private final DailyStatRepository statRepository;
+    private final MpDailyStatRepository mpStatRepository;
 
     public static final String UNKNOWN_REGION = "未知";
 
@@ -36,13 +33,7 @@ public class StatService {
                                    long impressions, long clicks, BigDecimal cost) {
         String rg = region == null || region.isBlank() ? UNKNOWN_REGION : region;
         Channel ch = channel == null ? Channel.ZHIDAO : channel;
-        LambdaUpdateWrapper<DailyStat> w = new LambdaUpdateWrapper<DailyStat>()
-                .eq(DailyStat::getStatDate, date).eq(DailyStat::getQaId, qa.getId()).eq(DailyStat::getDevice, device)
-                .eq(DailyStat::getChannel, ch).eq(DailyStat::getRegion, rg)
-                .setSql("impressions = impressions + " + impressions)
-                .setSql("clicks = clicks + " + clicks)
-                .setSql("cost = cost + " + cost.toPlainString());
-        if (statMapper.update(null, w) == 0) {
+        if (statRepository.increment(date, qa.getId(), device, ch, rg, impressions, clicks, cost) == 0) {
             DailyStat s = new DailyStat();
             s.setStatDate(date);
             s.setAccountId(qa.getAccountId());
@@ -55,7 +46,7 @@ public class StatService {
             s.setImpressions(impressions);
             s.setClicks(clicks);
             s.setCost(cost);
-            statMapper.insert(s);
+            statRepository.save(s);
         }
     }
 
@@ -67,12 +58,7 @@ public class StatService {
                                            LocalDate date, long views, long clicks) {
         String rg = region == null || region.isBlank() ? UNKNOWN_REGION : region;
         Channel ch = channel == null ? Channel.ZHIDAO : channel;
-        LambdaUpdateWrapper<MpDailyStat> w = new LambdaUpdateWrapper<MpDailyStat>()
-                .eq(MpDailyStat::getStatDate, date).eq(MpDailyStat::getMiddlePageId, pageId).eq(MpDailyStat::getDevice, device)
-                .eq(MpDailyStat::getChannel, ch).eq(MpDailyStat::getRegion, rg)
-                .setSql("views = views + " + views)
-                .setSql("clicks = clicks + " + clicks);
-        if (mpStatMapper.update(null, w) == 0) {
+        if (mpStatRepository.increment(date, pageId, device, ch, rg, views, clicks) == 0) {
             MpDailyStat s = new MpDailyStat();
             s.setStatDate(date);
             s.setAccountId(accountId);
@@ -83,30 +69,25 @@ public class StatService {
             s.setRegion(rg);
             s.setViews(views);
             s.setClicks(clicks);
-            mpStatMapper.insert(s);
+            mpStatRepository.save(s);
         }
     }
 
     public BigDecimal planCost(Long planId, LocalDate date) {
-        List<Map<String, Object>> rows = statMapper.selectMaps(new QueryWrapper<DailyStat>()
-                .select("COALESCE(SUM(cost), 0) AS total")
-                .eq("plan_id", planId).eq("stat_date", date));
-        return rows.isEmpty() || rows.get(0) == null ? BigDecimal.ZERO : toDecimal(rows.get(0).get("total"));
+        return toDecimal(statRepository.sumCost(planId, date));
     }
 
     /** 问答历史展现/点击，用于质量度（点击调权）。 */
     public long[] qaHistory(Long qaId) {
-        List<Map<String, Object>> rows = statMapper.selectMaps(new QueryWrapper<DailyStat>()
-                .select("COALESCE(SUM(impressions), 0) AS imp", "COALESCE(SUM(clicks), 0) AS clk")
-                .eq("qa_id", qaId));
+        List<Object[]> rows = statRepository.sumHistory(qaId);
         if (rows.isEmpty() || rows.get(0) == null) {
             return new long[]{0, 0};
         }
-        return new long[]{toLong(rows.get(0).get("imp")), toLong(rows.get(0).get("clk"))};
+        return new long[]{toLong(rows.get(0)[0]), toLong(rows.get(0)[1])};
     }
 
     public boolean isEmpty() {
-        return statMapper.selectCount(new LambdaQueryWrapper<>()) == 0;
+        return statRepository.count() == 0;
     }
 
     public static BigDecimal toDecimal(Object o) {

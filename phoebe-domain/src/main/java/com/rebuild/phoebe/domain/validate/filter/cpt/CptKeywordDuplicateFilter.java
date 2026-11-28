@@ -1,9 +1,8 @@
 package com.rebuild.phoebe.domain.validate.filter.cpt;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.rebuild.phoebe.domain.common.utils.JsonUtils;
 import com.rebuild.phoebe.domain.entity.CptOrder;
-import com.rebuild.phoebe.domain.mapper.CptOrderMapper;
+import com.rebuild.phoebe.domain.repository.CptOrderRepository;
 import com.rebuild.phoebe.domain.validate.base.AbstractCheckFilter;
 import com.rebuild.phoebe.domain.validate.base.ErrorCode;
 import com.rebuild.phoebe.domain.validate.dto.BizError;
@@ -31,7 +30,7 @@ import java.util.stream.Collectors;
 @Service
 public class CptKeywordDuplicateFilter extends AbstractCheckFilter<CptBizObject> {
     @Autowired
-    private CptOrderMapper cptOrderMapper;
+    private CptOrderRepository cptOrderRepository;
 
     @Override
     public CheckResult<CptBizObject> check(Long userId, Long opUid, CptBizObject model) {
@@ -76,10 +75,7 @@ public class CptKeywordDuplicateFilter extends AbstractCheckFilter<CptBizObject>
     /** 该词所有有效订单占用的时段（已取消的订单立即释放排期）。 */
     public List<CptDateRange> getOccupiedRanges(String keywordNorm) {
         LocalDate today = LocalDate.now();
-        return cptOrderMapper.selectList(new LambdaQueryWrapper<CptOrder>()
-                        .eq(CptOrder::getKeywordNorm, keywordNorm)
-                        .eq(CptOrder::getStatus, CptOrder.ACTIVE)
-                        .ge(CptOrder::getEndDate, today))
+        return cptOrderRepository.findByKeywordNormAndStatusAndEndDateGreaterThanEqual(keywordNorm, CptOrder.ACTIVE, today)
                 .stream()
                 .map(o -> new CptDateRange(o.getId(), o.getStartDate(), o.getEndDate()))
                 .collect(Collectors.toList());
