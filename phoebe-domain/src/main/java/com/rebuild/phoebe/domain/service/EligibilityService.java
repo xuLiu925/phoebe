@@ -35,6 +35,7 @@ public class EligibilityService {
     private final StatService statService;
     private final com.rebuild.phoebe.domain.repository.UnitRepository unitRepository;
     private final com.rebuild.phoebe.domain.repository.QuestionAnswerRepository qaRepository;
+    private final com.rebuild.phoebe.domain.repository.CptSalesOrderRepository cptSalesOrderRepository;
 
     /** 计划层面的不可投放原因；空列表 = 计划可投放。 */
     @Evidence(level = EvidenceLevel.PUBLIC, source = "A,B")
@@ -84,6 +85,13 @@ public class EligibilityService {
         }
         if (enabledValidPage(plan.getId()) == null) {
             reasons.add("无启用且审核通过的中间页");
+        }
+        if (plan.getPlanType() == com.rebuild.phoebe.domain.enums.PlanType.CPT) {
+            com.rebuild.phoebe.domain.entity.CptSalesOrder order = plan.getCptOrderId() == null ? null
+                    : cptSalesOrderRepository.findById(plan.getCptOrderId()).orElse(null);
+            if (order == null || order.getStatus() == com.rebuild.phoebe.domain.enums.CptOrderStatus.OFFLINE) {
+                reasons.add("CPT 订单已下线");
+            }
         }
         java.util.Map<Long, Unit> units = unitRepository.findByPlanId(plan.getId()).stream()
                 .collect(java.util.stream.Collectors.toMap(Unit::getId, u -> u));

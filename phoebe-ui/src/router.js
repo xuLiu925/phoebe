@@ -19,6 +19,7 @@ const routes = [
       { path: 'units/:id/edit', component: () => import('./views/UnitEdit.vue'), meta: { ...acc, nav: 'promotion' } },
       { path: 'qas/new', component: () => import('./views/QaCreate.vue'), meta: { ...acc, nav: 'promotion' } },
       { path: 'cpt/new', component: () => import('./views/CptOrderEdit.vue'), meta: { ...acc, nav: 'promotion' } },
+      { path: 'cpt/sales', component: () => import('./views/CptSales.vue'), meta: { nav: 'promotion' } },
       { path: 'creatives/new', component: () => import('./views/CreativeEdit.vue'), meta: { ...acc, nav: 'promotion' } },
       { path: 'creatives/:id/edit', component: () => import('./views/CreativeEdit.vue'), meta: { ...acc, nav: 'promotion' } },
       { path: 'middle-pages/new', component: () => import('./views/MiddlePageEditor.vue'), meta: { ...acc, nav: 'promotion' } },

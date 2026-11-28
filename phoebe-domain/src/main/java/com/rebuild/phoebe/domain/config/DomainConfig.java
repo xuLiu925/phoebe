@@ -17,7 +17,7 @@ import org.springframework.scheduling.annotation.EnableAsync;
 @EnableAsync
 @EntityScan("com.rebuild.phoebe.domain.entity")
 @EnableJpaRepositories("com.rebuild.phoebe.domain.repository")
-@EnableConfigurationProperties({PhoebeRules.class, AuditProperties.class})
+@EnableConfigurationProperties({PhoebeRules.class, AuditProperties.class, CptSalesProperties.class})
 public class DomainConfig {
 
     /** 注册 Hibernate 会话工厂级拦截器：实体增删改时输出变更日志（logger: phoebe.entity-change）。 */

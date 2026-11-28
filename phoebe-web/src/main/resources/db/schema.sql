@@ -61,6 +61,10 @@ CREATE TABLE IF NOT EXISTS pb_plan (
     front_status       VARCHAR(16)  COMMENT '前链状态 VALID/INVALID（物料链路是否完整）',
     front_reasons      VARCHAR(512) COMMENT '前链不可投放原因',
     front_refresh_time DATETIME     COMMENT '前链最近刷新时间',
+    cpt_ask_order_id   BIGINT       COMMENT 'CPT 计划绑定的询价单',
+    cpt_order_id       BIGINT       COMMENT 'CPT 计划绑定的订单',
+    online_date        DATE         COMMENT 'CPT 计划上线日期（订单投放开始）',
+    offline_date       DATE         COMMENT 'CPT 计划下线日期（订单投放结束）',
     KEY idx_plan_account (account_id)
 );
 
@@ -364,8 +368,8 @@ CREATE TABLE IF NOT EXISTS pb_cpt_order (
     plan_id        BIGINT         NOT NULL,
     unit_id        BIGINT         NOT NULL,
     qa_id          BIGINT         NOT NULL COMMENT '包词期间展示的问答',
-    keyword        VARCHAR(64)    NOT NULL COMMENT '包断的词（展示用原文）',
-    keyword_norm   VARCHAR(64)    NOT NULL COMMENT '归一化后的词，用于独占冲突检查与匹配',
+    keyword        VARCHAR(128)   NOT NULL COMMENT '包断的词（展示用原文；询价单售卖流程为问题标题）',
+    keyword_norm   VARCHAR(128)   NOT NULL COMMENT '归一化后的词，用于独占冲突检查与匹配',
     start_date     DATE           NOT NULL,
     end_date       DATE           NOT NULL,
     daily_price    DECIMAL(10, 2) NOT NULL COMMENT '日单价（定价规则 [U]）',
@@ -373,13 +377,16 @@ CREATE TABLE IF NOT EXISTS pb_cpt_order (
     refund_amount  DECIMAL(12, 2) NOT NULL DEFAULT 0,
     status         VARCHAR(16)    NOT NULL DEFAULT 'ACTIVE' COMMENT 'ACTIVE/CANCELED；待开始/投放中/已结束由日期推导',
     canceled_at    DATETIME,
+    sales_order_id BIGINT         COMMENT '所属 CPT 订单（询价单售卖流程的排期）',
+    supplement     TINYINT(1)     NOT NULL DEFAULT 0 COMMENT '是否补量排期',
     created_at     DATETIME,
     updated_at     DATETIME,
     version        INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
     creator        VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
     updater        VARCHAR(64)  COMMENT '最后修改人',
     KEY idx_cpt_keyword (keyword_norm, start_date, end_date),
-    KEY idx_cpt_account (account_id)
+    KEY idx_cpt_account (account_id),
+    KEY idx_cpt_sales_order (sales_order_id)
 );
 
 -- =====================================================================
@@ -518,4 +525,50 @@ CREATE TABLE IF NOT EXISTS pb_event_track (
     creator       VARCHAR(64),
     updater       VARCHAR(64),
     KEY idx_et_type (event_type, event_stage)
+);
+
+-- CPT 询价单（销售录入，广告主确认后生成订单；对应原项目 AskOrder）
+CREATE TABLE IF NOT EXISTS pb_cpt_ask_order (
+    id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+    account_id       BIGINT         NOT NULL,
+    package_code     VARCHAR(32)    NOT NULL COMMENT '套餐编码（原项目子资源）',
+    package_name     VARCHAR(64)    NOT NULL,
+    period_days      INT            NOT NULL COMMENT '投放周期天数',
+    copies           INT            NOT NULL DEFAULT 1 COMMENT '份数',
+    idea_limit_size  INT            NOT NULL COMMENT '每份可建问题数',
+    effect_date      DATE           NOT NULL,
+    expire_date      DATE           NOT NULL,
+    unit_price       DECIMAL(12, 2) NOT NULL COMMENT '每份价格',
+    total_price      DECIMAL(12, 2) NOT NULL,
+    sales_email      VARCHAR(128)   COMMENT '销售邮箱（华表冲突巡检邮件抄送）',
+    remark           VARCHAR(255),
+    status           VARCHAR(16)    NOT NULL DEFAULT 'ASKING' COMMENT 'ASKING/ORDERED/CANCELED/REFUND',
+    created_at       DATETIME,
+    updated_at       DATETIME,
+    version          INT          NOT NULL DEFAULT 0,
+    creator          VARCHAR(64),
+    updater          VARCHAR(64),
+    KEY idx_ask_account (account_id)
+);
+
+-- CPT 订单（询价单确认后生成；对应原项目 CptOrder，决定 CPT 计划上下线日期与问题数上限）
+CREATE TABLE IF NOT EXISTS pb_cpt_sales_order (
+    id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+    account_id       BIGINT         NOT NULL,
+    ask_order_id     BIGINT         NOT NULL,
+    effect_date      DATE           NOT NULL,
+    expire_date      DATE           NOT NULL,
+    copies           INT            NOT NULL DEFAULT 1,
+    idea_limit       INT            NOT NULL COMMENT '可建问题数 = 每份问题数 × 份数',
+    amount           DECIMAL(12, 2) NOT NULL,
+    refund_amount    DECIMAL(12, 2) NOT NULL DEFAULT 0,
+    status           VARCHAR(16)    NOT NULL DEFAULT 'WAIT_ONLINE' COMMENT 'WAIT_ONLINE/ONLINE/OFFLINE',
+    offline_at       DATETIME,
+    created_at       DATETIME,
+    updated_at       DATETIME,
+    version          INT          NOT NULL DEFAULT 0,
+    creator          VARCHAR(64),
+    updater          VARCHAR(64),
+    KEY idx_so_account (account_id),
+    KEY idx_so_ask (ask_order_id)
 );

@@ -234,6 +234,9 @@ public class CptService {
         if (CptOrder.CANCELED.equals(o.getStatus())) {
             throw BizException.state("订单已取消");
         }
+        if (o.getSalesOrderId() != null) {
+            throw BizException.state("询价单售卖的排期随订单下线释放，请在 CPT 订单上操作下线");
+        }
         LocalDate today = LocalDate.now();
         if (o.getEndDate().isBefore(today)) {
             throw BizException.state("订单已结束，不能取消");
@@ -365,7 +368,7 @@ public class CptService {
         for (CptOrder o : orders) {
             o.setQuestion(questions.getOrDefault(o.getQaId(), "(问答已删除 #" + o.getQaId() + ")"));
             if (CptOrder.CANCELED.equals(o.getStatus())) {
-                o.setPhase("已取消");
+                o.setPhase(o.getSalesOrderId() != null ? "已释放" : "已取消");
             } else if (o.getStartDate().isAfter(today)) {
                 o.setPhase("待开始");
             } else if (o.getEndDate().isBefore(today)) {

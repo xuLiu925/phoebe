@@ -28,6 +28,8 @@ public enum ErrorCode {
     CPT_IDEA_TITLE_DUPLICATE(4202, "所选日期内该词已被包断（同一个词同一天只卖给一家）"),
     CPT_IDEA_TITLE_DUPLICATE_PARTIAL(4203, "所选日期内部分日期该词已被包断"),
     CPT_IDEA_CANNOT_UPDATE_AFTER_COMPLETED(4204, "投放已结束，不能再修改"),
+    CPT_IDEA_COUNT_EXCEED(4205, "CPT 问题数已达订单上限"),
+    CPT_ORDER_OFFLINE(4206, "CPT 订单已下线"),
     CPT_QUESTION_HUABIAO_USER_ID_BLOCKED(4211, "账户在华表黑名单中，不能购买 CPT"),
     CPT_QUESTION_CONFLICT_HUABIAO_BLACK_LIST(4212, "包断词命中华表关键词黑名单"),
     CPT_QUESTION_CONFLICT_HUABIAO_BLACK_LIST_LIKE(4213, "包断词命中华表关键词黑名单（模糊匹配）"),

@@ -102,6 +102,9 @@ phoebe:
     min-daily-price: 50
     max-daily-price: 3000
     max-days: 90
+    # CPT 售卖套餐（询价单流程）：默认套餐见 CptSalesProperties，可在此覆盖 packages [U]
+    sales:
+      max-supplement-days: 30
 
 logging:
   level:

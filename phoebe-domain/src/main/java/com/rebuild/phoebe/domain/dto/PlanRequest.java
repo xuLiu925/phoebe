@@ -27,4 +27,6 @@ public class PlanRequest {
     private List<String> excludedIps;
     /** 计划类型，创建时选择，默认 CPC；创建后不能修改。 */
     private com.rebuild.phoebe.domain.enums.PlanType planType;
+    /** CPT 计划必填：已确认的询价单 id，计划绑定其最新的待上线/已上线订单。 */
+    private Long askOrderId;
 }

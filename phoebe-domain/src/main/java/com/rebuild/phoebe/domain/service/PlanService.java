@@ -44,6 +44,7 @@ public class PlanService {
     private final StatService statService;
     private final OpLogService opLog;
     private final PlanFrontChainPublisher planFrontChainPublisher;
+    private final com.rebuild.phoebe.domain.service.cpt.CptSalesService cptSalesService;
 
     public List<PlanView> list(Long accountId) {
         Account account = accountRepository.findById(accountId).orElse(null);
@@ -100,6 +101,10 @@ public class PlanService {
     private void apply(Plan p, PlanRequest req) {
         if (p.getId() == null) {
             p.setPlanType(req.getPlanType() == null ? PlanType.CPC : req.getPlanType());
+            if (p.getPlanType() == PlanType.CPT) {
+                // 手动创建 CPT 计划：填充订单 id 和上下线日期
+                cptSalesService.bindPlan(p, req.getAskOrderId());
+            }
         } else if (req.getPlanType() != null && req.getPlanType() != p.getPlanType()) {
             throw BizException.badRequest("计划类型创建后不能修改");
         }

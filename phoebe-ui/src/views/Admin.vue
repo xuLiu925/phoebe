@@ -3,6 +3,7 @@
     <div class="pb-toolbar">
       <el-button type="primary" icon="Plus" @click="dlg = true">开户</el-button>
       <el-button @click="$router.push('/admin/ops')">任务 / 告警 / 名单</el-button>
+      <el-button @click="$router.push('/cpt/sales')">CPT 询价单与订单</el-button>
       <span class="muted">医疗服务、成人用品、彩票行业暂不开放（公开资料 A/C）。可在页头“代登录账户”中切换到某个广告账户进行操作。</span>
     </div>
     <el-table :data="accounts" border>

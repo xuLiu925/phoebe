@@ -15,6 +15,10 @@ public interface PlanRepository extends JpaRepository<Plan, Long>, JpaSpecificat
 
     long countByAccountId(Long accountId);
 
+    List<Plan> findByCptOrderId(Long cptOrderId);
+
+    List<Plan> findByCptOrderIdIn(java.util.Collection<Long> cptOrderIds);
+
     long countByAccountIdAndName(Long accountId, String name);
 
     long countByAccountIdAndNameAndIdNot(Long accountId, String name, Long id);

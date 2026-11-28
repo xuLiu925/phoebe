@@ -4,8 +4,9 @@
       title="CPT 包词：按天包下一个词，下单时一次性预付；同一个词同一天只卖给一家。命中该词的检索中，CPT 广告占第一个广告位、优先于 CPC，CPC 顺延；CPT 点击不再扣费。" />
     <div class="pb-toolbar">
       <el-button type="primary" icon="Plus" @click="router.push({ path: '/cpt/new', query: unitId ? { unitId } : {} })">新建 CPT 包词</el-button>
+      <el-button icon="Tickets" @click="router.push('/cpt/sales')">询价单与订单</el-button>
       <el-select v-model="phase" placeholder="全部状态" clearable style="width:120px">
-        <el-option v-for="p in ['待开始','投放中','已结束','已取消']" :key="p" :label="p" :value="p" />
+        <el-option v-for="p in ['待开始','投放中','已结束','已取消','已释放']" :key="p" :label="p" :value="p" />
       </el-select>
       <span class="spacer" />
       <el-input v-model="kw" placeholder="包断词" prefix-icon="Search" clearable style="width:180px" />
@@ -15,6 +16,7 @@
       <el-table-column label="展示问答" prop="question" min-width="200" />
       <el-table-column label="投放日期" min-width="190"><template #default="{ row }">{{ row.startDate }} ~ {{ row.endDate }}</template></el-table-column>
       <el-table-column label="天数" width="60"><template #default="{ row }">{{ days(row) }}</template></el-table-column>
+      <el-table-column label="来源" width="90"><template #default="{ row }">{{ row.salesOrderId ? (row.supplement ? '订单补量' : '订单#' + row.salesOrderId) : '自助包词' }}</template></el-table-column>
       <el-table-column label="日单价（元）" prop="dailyPrice" width="100" />
       <el-table-column label="总价（元）" prop="totalPrice" width="100" />
       <el-table-column label="退款（元）" width="90"><template #default="{ row }">{{ Number(row.refundAmount) ? row.refundAmount : '—' }}</template></el-table-column>

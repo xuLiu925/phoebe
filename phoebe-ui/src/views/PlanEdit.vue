@@ -15,6 +15,19 @@
           </el-radio-group>
           <span class="hint">创建后不能修改。CPM 最低出价为千次展现价；CPT 计划只通过 CPT 订单展现，不参与 CPC 竞价</span>
         </el-form-item>
+        <el-form-item v-if="f.planType === 'CPT'" label="CPT 询价单：" required>
+          <template v-if="id">
+            <span>询价单 #{{ cptInfo.askOrderId }}，订单 #{{ cptInfo.orderId }}，投放 {{ cptInfo.onlineDate }} ~ {{ cptInfo.offlineDate }}</span>
+          </template>
+          <template v-else>
+            <el-select v-model="f.askOrderId" placeholder="选择已确认的询价单" style="width:420px">
+              <el-option v-for="a in askOrders" :key="a.id" :value="a.id"
+                :label="`#${a.id} ${a.packageName} ${a.periodDays}天×${a.copies}份（${a.effectDate} ~ ${a.expireDate}）`" />
+            </el-select>
+            <span class="hint">计划绑定询价单最新的等待上线/已上线订单，上下线日期取订单投放日期。
+              <a @click="router.push('/cpt/sales')">去确认询价单</a></span>
+          </template>
+        </el-form-item>
         <el-form-item label="推广计划预算：" required>
           <el-radio-group v-model="unlimited">
             <el-radio :value="true">不限预算</el-radio>
@@ -87,7 +100,10 @@ import ScheduleGrid from '../components/ScheduleGrid.vue'
 const route = useRoute()
 const router = useRouter()
 const id = route.params.id
-const f = reactive({ name: '', budget: 300, mobileBidRatio: 1, regions: [], mobilePhone: '', planType: 'CPC' })
+const f = reactive({ name: '', budget: 300, mobileBidRatio: 1, regions: [], mobilePhone: '', planType: route.query.planType || 'CPC',
+  askOrderId: route.query.askOrderId ? Number(route.query.askOrderId) : null })
+const askOrders = ref([])
+const cptInfo = reactive({})
 const unlimited = ref(true)
 const allRegion = ref(true)
 const allTime = ref(true)
@@ -96,8 +112,12 @@ const allIp = ref(true)
 const ipText = ref('')
 
 onMounted(async () => {
-  if (!id) return
+  if (!id) {
+    askOrders.value = (await http.get('/cpt/sales/ask-orders')).filter(a => a.status === 'ORDERED')
+    return
+  }
   const { plan: p } = await http.get(`/plans/${id}`)
+  Object.assign(cptInfo, { askOrderId: p.cptAskOrderId, orderId: p.cptOrderId, onlineDate: p.onlineDate, offlineDate: p.offlineDate })
   Object.assign(f, { planType: p.planType || 'CPC', name: p.name, budget: p.budget ?? 300, mobileBidRatio: p.mobileBidRatio, regions: p.regions ? p.regions.split(',') : [], mobilePhone: p.mobilePhone || '' })
   unlimited.value = p.budget == null
   allRegion.value = !p.regions

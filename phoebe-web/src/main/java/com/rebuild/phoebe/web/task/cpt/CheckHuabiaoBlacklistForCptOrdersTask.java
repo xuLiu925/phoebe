@@ -68,6 +68,10 @@ public class CheckHuabiaoBlacklistForCptOrdersTask implements ScheduledTask {
     @Autowired
     private MailUtils mailUtils;
     @Autowired
+    private com.rebuild.phoebe.domain.repository.CptSalesOrderRepository cptSalesOrderRepository;
+    @Autowired
+    private com.rebuild.phoebe.domain.repository.CptAskOrderRepository cptAskOrderRepository;
+    @Autowired
     private PhoebeWarningAlertHelper hiWarningAlert;
     @Value("${phoebe.task.cpt-conflict.mail-from:phoebe-noreply@example.com}")
     private String mailFrom;
@@ -186,6 +190,8 @@ public class CheckHuabiaoBlacklistForCptOrdersTask implements ScheduledTask {
             if (notifyExtra) {
                 emailList.addAll(extraEmailList);
             }
+            // 询价单售卖的排期：抄送询价单上的销售邮箱
+            emailList.addAll(salesEmails(conflictOrders));
             emailList.removeIf(e -> e == null || e.isBlank());
             log.info("email to {}, title: {}", emailList, EMAIL_TITLE);
             mailUtils.sendHtmlMail(mailFrom, emailList, EMAIL_TITLE, emailContent);
@@ -193,6 +199,22 @@ public class CheckHuabiaoBlacklistForCptOrdersTask implements ScheduledTask {
             log.error("send email failed", e);
             hiWarningAlert.asyncSendByType(HiAlertType.CPT_ORDER, "发送email邮件失败，email标题：" + EMAIL_TITLE);
         }
+    }
+
+    /** 冲突排期 → CPT 订单 → 询价单的销售邮箱。 */
+    private List<String> salesEmails(List<ConflictOrder> conflictOrders) {
+        List<Long> salesOrderIds = cptOrderRepository.findAllById(
+                        conflictOrders.stream().map(ConflictOrder::getOrderId).distinct().collect(Collectors.toList()))
+                .stream().map(CptOrder::getSalesOrderId).filter(java.util.Objects::nonNull).distinct()
+                .collect(Collectors.toList());
+        if (salesOrderIds.isEmpty()) {
+            return Lists.newArrayList();
+        }
+        List<Long> askOrderIds = cptSalesOrderRepository.findAllById(salesOrderIds).stream()
+                .map(com.rebuild.phoebe.domain.entity.CptSalesOrder::getAskOrderId).distinct().collect(Collectors.toList());
+        return cptAskOrderRepository.findAllById(askOrderIds).stream()
+                .map(com.rebuild.phoebe.domain.entity.CptAskOrder::getSalesEmail)
+                .filter(e -> e != null && !e.isBlank()).distinct().collect(Collectors.toList());
     }
 
     private static ConflictOrder toConflict(CptOrder o, String reason) {

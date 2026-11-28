@@ -43,7 +43,7 @@ public class CptKeywordDuplicateFilter extends AbstractCheckFilter<CptBizObject>
             return checkResult;
         }
 
-        List<CptDateRange> otherRanges = getOccupiedRanges(model.getKeywordNorm()).stream()
+        List<CptDateRange> otherRanges = getOccupiedRanges(model.getKeywordNorm(), model.getExcludeQaId()).stream()
                 .filter(r -> !Objects.equals(r.getOwnerId(), model.getExcludeOrderId()))
                 .collect(Collectors.toList());
         boolean passed = lockRanges.stream().noneMatch(r -> CptDateRange.isRangeOverlap(r, otherRanges));
@@ -74,9 +74,15 @@ public class CptKeywordDuplicateFilter extends AbstractCheckFilter<CptBizObject>
 
     /** 该词所有有效订单占用的时段（已取消的订单立即释放排期）。 */
     public List<CptDateRange> getOccupiedRanges(String keywordNorm) {
+        return getOccupiedRanges(keywordNorm, null);
+    }
+
+    /** 同上，排除某个问题自己的排期（修改 CPT 问题时用）。 */
+    public List<CptDateRange> getOccupiedRanges(String keywordNorm, Long excludeQaId) {
         LocalDate today = LocalDate.now();
         return cptOrderRepository.findByKeywordNormAndStatusAndEndDateGreaterThanEqual(keywordNorm, CptOrder.ACTIVE, today)
                 .stream()
+                .filter(o -> excludeQaId == null || !Objects.equals(o.getQaId(), excludeQaId))
                 .map(o -> new CptDateRange(o.getId(), o.getStartDate(), o.getEndDate()))
                 .collect(Collectors.toList());
     }

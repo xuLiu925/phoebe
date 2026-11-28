@@ -138,7 +138,21 @@ async function saveAll() {
         items.splice(items.indexOf(it), 1)
         ok++
       } catch (e) {
-        errors.push(`「${it.question || '(空问题)'}」：${e.response?.data?.message || e.message}`)
+        const msg = e.response?.data?.message || e.message
+        // CPT 计划：问题标题部分时段冲突时，可以忽略冲突只锁定可用日期
+        if (msg.includes('部分') && await ElMessageBox.confirm(`「${it.question}」${msg}。是否忽略冲突，只锁定可用日期？`, 'CPT 时段冲突',
+          { type: 'warning', confirmButtonText: '忽略冲突并保存', cancelButtonText: '不保存' }).then(() => true, () => false)) {
+          try {
+            await http.post(`/units/${unitId.value}/qas`, { question: it.question, answer: it.answer, bid: it.bid, source: it.source, ignoreConflict: true }, { silent: true })
+            items.splice(items.indexOf(it), 1)
+            ok++
+            continue
+          } catch (e2) {
+            errors.push(`「${it.question}」：${e2.response?.data?.message || e2.message}`)
+            continue
+          }
+        }
+        errors.push(`「${it.question || '(空问题)'}」：${msg}`)
       }
     }
   } finally { saving.value = false }
