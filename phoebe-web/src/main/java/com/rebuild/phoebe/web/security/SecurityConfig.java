@@ -1,5 +1,6 @@
 package com.rebuild.phoebe.web.security;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -16,14 +17,10 @@ import java.nio.charset.StandardCharsets;
 
 /** 角色：ADVERTISER 广告主 / AUDITOR 审核员 / ADMIN 运营管理员。 */
 @Configuration
+@ConditionalOnWebApplication
 @RequiredArgsConstructor
 public class SecurityConfig {
     private final JwtAuthFilter jwtAuthFilter;
-
-    @Bean
-    public PasswordEncoder passwordEncoder() {
-        return PasswordEncoderFactories.createDelegatingPasswordEncoder();
-    }
 
     /** 过滤器只在 Security 过滤链中执行，不再作为普通 Servlet Filter 自动注册。 */
     @Bean

@@ -36,14 +36,21 @@
           <div><div class="muted">“{{ quote.keyword }}”相关问题月检索量</div><b>{{ quote.monthlyPv }}</b></div>
         </div>
         <el-alert v-if="quote.available" type="success" :closable="false" show-icon title="所选日期均可购买" />
-        <el-alert v-else type="error" :closable="false" show-icon title="以下日期已被包断，不可购买（同一个词同一天只卖给一家）">
-          <div v-for="(c, i) in quote.conflicts" :key="i">{{ c.from }} ~ {{ c.to }}<span v-if="c.mine">（你已购买）</span></div>
+        <el-alert v-else-if="quote.blockReason" type="error" :closable="false" show-icon :title="quote.blockReason">
+          <div v-for="(c, i) in quote.conflicts" :key="i">{{ c.from }} ~ {{ c.to }} 已被包断<span v-if="c.mine">（你已购买）</span></div>
+        </el-alert>
+        <el-alert v-else-if="quote.partial" type="warning" :closable="false" show-icon
+                  :title="`部分日期不可购买，可忽略冲突只购买可用日期：共 ${quote.availableDays} 天，¥${quote.availableTotal}`">
+          <div v-for="(c, i) in quote.conflicts" :key="i">CPT 已售：{{ c.from }} ~ {{ c.to }}<span v-if="c.mine">（你已购买）</span></div>
+          <div v-for="(n, i) in quote.conflictNotes" :key="'n' + i">{{ n }}</div>
+          <div>可购买日期：{{ quote.availableRanges.map(r => r.start + ' ~ ' + r.end).join('，') }}</div>
         </el-alert>
         <p class="muted">定价规则为重建示例：基础价 + 词相关问题月检索量折算加价（原产品定价方式未知）。</p>
       </div>
     </div>
     <div class="pb-form-actions">
-      <el-button type="primary" :disabled="!quote || !quote.available || !qaId" @click="submit">确认下单</el-button>
+      <el-button type="primary" :disabled="!quote || !quote.available || !qaId" @click="submit(false)">确认下单</el-button>
+      <el-button v-if="quote && quote.partial" type="warning" :disabled="!qaId" @click="submit(true)">忽略冲突，只购买可用日期</el-button>
       <el-button @click="router.back()">取消</el-button>
       <span v-if="auth.account" class="muted">当前余额 ¥{{ auth.account.balance }}</span>
     </div>
@@ -80,10 +87,14 @@ async function loadQas() {
 async function doQuote() {
   quote.value = await http.get('/cpt/quote', { params: { keyword: keyword.value, startDate: range.value[0], endDate: range.value[1] } })
 }
-async function submit() {
-  await ElMessageBox.confirm(`包断「${quote.value.keyword}」${quote.value.startDate} ~ ${quote.value.endDate}，共 ${quote.value.days} 天，将从余额一次性扣除 ¥${quote.value.total}。确认下单？`, '确认下单', { type: 'warning' })
-  await http.post('/cpt/orders', { qaId: qaId.value, keyword: keyword.value, startDate: range.value[0], endDate: range.value[1] })
-  ElMessage.success('下单成功')
+async function submit(ignoreConflict) {
+  const q = quote.value
+  const msg = ignoreConflict
+    ? `包断「${q.keyword}」可用日期 ${q.availableRanges.map(r => r.start + '~' + r.end).join('，')}，共 ${q.availableDays} 天，将从余额一次性扣除 ¥${q.availableTotal}。确认下单？`
+    : `包断「${q.keyword}」${q.startDate} ~ ${q.endDate}，共 ${q.days} 天，将从余额一次性扣除 ¥${q.total}。确认下单？`
+  await ElMessageBox.confirm(msg, '确认下单', { type: 'warning' })
+  const orders = await http.post('/cpt/orders', { qaId: qaId.value, keyword: keyword.value, startDate: range.value[0], endDate: range.value[1], ignoreConflict })
+  ElMessage.success(orders.length > 1 ? `下单成功，按可用日期生成 ${orders.length} 个订单` : '下单成功')
   refreshAccount()
   router.push('/promotion/cpt')
 }

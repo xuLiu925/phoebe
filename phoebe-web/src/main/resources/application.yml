@@ -67,12 +67,27 @@ phoebe:
     answer-min-chars: 160
     answer-max-chars: 19998
     excel-max-rows: 100
+    max-qas-per-unit-batch-import: 100
+    cpt-keyword-min-bytes: 4
   simulator:
     min-price: 0.30
     base-ctr: 0.05
     search-list-position: 4
     question-page-position: 1
     ad-slots: 2
+  # 运行模式：web（默认）/ task（由 application-task.yml 设置）
+  env: web
+  # 告警：落库 pb_alert；配置 webhook 后同时推送机器人（钉钉/飞书/企业微信等通用文本消息）
+  alert:
+    webhook-url: ${PHOEBE_ALERT_WEBHOOK:}
+  monitor:
+    app-name: PHOEBE
+    online: false
+  task:
+    cpt-conflict:
+      mail-from: phoebe-noreply@example.com
+      pm-emails: pm@example.com
+      extra-emails:
   # CPT 包词（定价与期限规则为示例 [U]）
   cpt:
     base-daily-price: 100

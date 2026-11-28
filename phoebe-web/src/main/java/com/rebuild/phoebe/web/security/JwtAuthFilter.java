@@ -1,5 +1,6 @@
 package com.rebuild.phoebe.web.security;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import com.rebuild.phoebe.common.UserContext;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -20,6 +21,7 @@ import java.util.List;
  * 管理员可通过请求头 X-Account-Id 代登录某个广告账户（对应资料 G 中“CRM 代登录”的概念，实现 [I]）。
  */
 @Component
+@ConditionalOnWebApplication
 @RequiredArgsConstructor
 public class JwtAuthFilter extends OncePerRequestFilter {
     private final JwtService jwtService;

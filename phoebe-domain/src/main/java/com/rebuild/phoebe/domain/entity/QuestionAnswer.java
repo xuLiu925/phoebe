@@ -30,6 +30,8 @@ public class QuestionAnswer extends BaseEntity {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String rejectReason;
     private Integer auditVersion;
+    /** 附加信息 JSON（质量分等），见 QaAttachInfo。 */
+    private String attachInfo;
     @TableLogic
     private Integer deleted;
 }

@@ -8,10 +8,12 @@ import org.apache.ibatis.reflection.MetaObject;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.annotation.EnableAsync;
 
 import java.time.LocalDateTime;
 
 @Configuration
+@EnableAsync
 @EnableConfigurationProperties({PhoebeRules.class, AuditProperties.class})
 public class DomainConfig {
 

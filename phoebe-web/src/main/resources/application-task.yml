@@ -1,0 +1,14 @@
+# task 模式：不启动 Web 服务，执行一个定时任务后退出（对应原项目 application-task.yml / env=task）
+# 用法：java -jar phoebe.jar --spring.profiles.active=h2,task task <taskName> [args...]
+spring:
+  main:
+    web-application-type: none
+    banner-mode: off
+  sql:
+    init:
+      # 任务连接的是已有库，不重新建表灌数据（H2 内存库演示时可改为 always）
+      mode: ${PHOEBE_TASK_SQL_INIT:never}
+
+phoebe:
+  env: task
+  seed-demo-stats: false

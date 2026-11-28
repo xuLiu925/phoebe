@@ -19,6 +19,10 @@ import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
 import com.rebuild.phoebe.domain.service.AccountService;
 import com.rebuild.phoebe.domain.service.Guard;
 import com.rebuild.phoebe.domain.service.OpLogService;
+import com.rebuild.phoebe.domain.validate.CptCheckService;
+import com.rebuild.phoebe.domain.validate.dto.CheckResult;
+import com.rebuild.phoebe.domain.validate.dto.CptBizObject;
+import com.rebuild.phoebe.domain.validate.dto.CptDateRange;
 import com.rebuild.phoebe.simulator.library.QuestionLibraryProvider;
 import com.rebuild.phoebe.simulator.match.TextSimilarity;
 import lombok.Data;
@@ -64,6 +68,7 @@ public class CptService {
     private final Guard guard;
     private final OpLogService opLog;
     private final CptProperties props;
+    private final CptCheckService cptCheckService;
 
     @Data
     public static class Quote {
@@ -77,6 +82,16 @@ public class CptService {
         private boolean available;
         /** 与已售订单冲突的日期段（不透露其他广告主信息）。 */
         private List<Map<String, Object>> conflicts = new ArrayList<>();
+        /** 去掉 CPT 冲突与品专华表冲突后可购买的时段。 */
+        private List<CptDateRange> availableRanges = new ArrayList<>();
+        private long availableDays;
+        private BigDecimal availableTotal = BigDecimal.ZERO;
+        /** 部分日期可买：可以“忽略冲突，只购买可用日期”。 */
+        private boolean partial;
+        /** 不能购买的原因（黑名单、整段冲突等）。 */
+        private String blockReason;
+        /** 被忽略的冲突说明。 */
+        private List<String> conflictNotes = new ArrayList<>();
     }
 
     // ------------------------------------------------------------------ 询价
@@ -105,8 +120,37 @@ public class CptService {
             c.put("mine", isMine(o.getAccountId()));
             q.getConflicts().add(c);
         }
-        q.setAvailable(q.getConflicts().isEmpty());
+        // 走 CPT 过滤链（忽略部分冲突），算出真正可买的时段
+        CheckResult<CptBizObject> r = cptCheckService.check(toBiz(currentAccountId(), null, keyword, norm, start, end, true));
+        if (r.isPassed()) {
+            q.setAvailableRanges(r.getData().getAvailableRanges());
+            q.setAvailableDays(r.getData().availableDays());
+            q.setAvailableTotal(daily.multiply(BigDecimal.valueOf(q.getAvailableDays())));
+            q.setConflictNotes(r.getData().getIgnoredConflicts());
+        } else {
+            q.setBlockReason(r.getError().getMsg());
+        }
+        q.setAvailable(r.isPassed() && q.getAvailableDays() == days);
+        q.setPartial(r.isPassed() && q.getAvailableDays() > 0 && q.getAvailableDays() < days);
         return q;
+    }
+
+    private Long currentAccountId() {
+        UserContext.CurrentUser u = UserContext.get();
+        return u == null ? null : u.accountId();
+    }
+
+    private static CptBizObject toBiz(Long accountId, Long qaId, String keyword, String norm, LocalDate start,
+                                      LocalDate end, boolean ignoreConflict) {
+        CptBizObject biz = new CptBizObject();
+        biz.setAccountId(accountId);
+        biz.setQaId(qaId);
+        biz.setKeyword(keyword.trim());
+        biz.setKeywordNorm(norm);
+        biz.setStartDate(start);
+        biz.setEndDate(end);
+        biz.setIgnoreConflict(ignoreConflict);
+        return biz;
     }
 
     /** 词相关问题的月检索量（模拟问答知识库），作为定价依据 [U]。 */
@@ -121,32 +165,50 @@ public class CptService {
 
     @Transactional
     public CptOrder create(Long qaId, String keyword, LocalDate start, LocalDate end) {
+        return create(qaId, keyword, start, end, false).get(0);
+    }
+
+    /**
+     * 下单。部分日期冲突时：ignoreConflict=false 报错并列出冲突日期；
+     * ignoreConflict=true 只购买可用日期，每段连续日期生成一个订单，按可用天数扣款。
+     */
+    @Transactional
+    public List<CptOrder> create(Long qaId, String keyword, LocalDate start, LocalDate end, boolean ignoreConflict) {
         QuestionAnswer qa = guard.qa(qaId);
         if (qa.getAuditStatus() != AuditStatus.APPROVED) {
             throw BizException.state("只能为审核通过（有效）的问答购买 CPT [I]");
         }
+        String norm = normalizeKeyword(keyword);
+        validateDates(start, end);
         Quote q = quote(keyword, start, end);
-        if (!q.isAvailable()) {
-            throw BizException.state("所选日期内该词已被包断（同一个词同一天只卖给一家）");
+        CptBizObject biz = cptCheckService.checkOrThrow(
+                toBiz(qa.getAccountId(), qaId, keyword, norm, start, end, ignoreConflict));
+        BigDecimal total = q.getDailyPrice().multiply(BigDecimal.valueOf(biz.availableDays()));
+        accountService.charge(qa.getAccountId(), total, "CPT 包词「" + q.getKeyword() + "」"
+                + CptDateRange.join(biz.getAvailableRanges()));
+        List<CptOrder> created = new ArrayList<>();
+        for (CptDateRange range : biz.getAvailableRanges()) {
+            CptOrder o = new CptOrder();
+            o.setAccountId(qa.getAccountId());
+            o.setPlanId(qa.getPlanId());
+            o.setUnitId(qa.getUnitId());
+            o.setQaId(qaId);
+            o.setKeyword(q.getKeyword());
+            o.setKeywordNorm(norm);
+            o.setStartDate(range.getStart());
+            o.setEndDate(range.getEnd());
+            o.setDailyPrice(q.getDailyPrice());
+            o.setTotalPrice(q.getDailyPrice().multiply(BigDecimal.valueOf(range.days())));
+            o.setRefundAmount(BigDecimal.ZERO);
+            o.setStatus(CptOrder.ACTIVE);
+            mapper.insert(o);
+            created.add(o);
+            opLog.log(o.getAccountId(), "CPT", o.getId(), "CREATE",
+                    "「" + o.getKeyword() + "」" + range.toDateRangeString() + " 共 " + range.days() + " 天，扣款 "
+                            + o.getTotalPrice()
+                            + (biz.getIgnoredConflicts().isEmpty() ? "" : "（已忽略：" + String.join("；", biz.getIgnoredConflicts()) + "）"));
         }
-        accountService.charge(qa.getAccountId(), q.getTotal(), "CPT 包词「" + q.getKeyword() + "」" + start + "~" + end);
-        CptOrder o = new CptOrder();
-        o.setAccountId(qa.getAccountId());
-        o.setPlanId(qa.getPlanId());
-        o.setUnitId(qa.getUnitId());
-        o.setQaId(qaId);
-        o.setKeyword(q.getKeyword());
-        o.setKeywordNorm(normalizeKeyword(keyword));
-        o.setStartDate(start);
-        o.setEndDate(end);
-        o.setDailyPrice(q.getDailyPrice());
-        o.setTotalPrice(q.getTotal());
-        o.setRefundAmount(BigDecimal.ZERO);
-        o.setStatus(CptOrder.ACTIVE);
-        mapper.insert(o);
-        opLog.log(o.getAccountId(), "CPT", o.getId(), "CREATE",
-                "「" + o.getKeyword() + "」" + start + "~" + end + " 共 " + q.getDays() + " 天，扣款 " + q.getTotal());
-        return decorate(List.of(mapper.selectById(o.getId()))).get(0);
+        return decorate(created.stream().map(o -> mapper.selectById(o.getId())).collect(Collectors.toList()));
     }
 
     @Transactional
