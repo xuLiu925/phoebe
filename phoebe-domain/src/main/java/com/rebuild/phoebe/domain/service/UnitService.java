@@ -1,24 +1,21 @@
 package com.rebuild.phoebe.domain.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.rebuild.phoebe.common.BizException;
 import com.rebuild.phoebe.common.Evidence;
 import com.rebuild.phoebe.common.EvidenceLevel;
 import com.rebuild.phoebe.domain.config.PhoebeRules;
 import com.rebuild.phoebe.domain.dto.UnitRequest;
 import com.rebuild.phoebe.domain.dto.UnitView;
-import com.rebuild.phoebe.domain.entity.Creative;
 import com.rebuild.phoebe.domain.entity.Plan;
-import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.entity.SubscribeWord;
 import com.rebuild.phoebe.domain.entity.Unit;
 import com.rebuild.phoebe.domain.enums.AuditStatus;
 import com.rebuild.phoebe.domain.enums.RunStatus;
-import com.rebuild.phoebe.domain.mapper.CreativeMapper;
-import com.rebuild.phoebe.domain.mapper.PlanMapper;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
-import com.rebuild.phoebe.domain.mapper.SubscribeWordMapper;
-import com.rebuild.phoebe.domain.mapper.UnitMapper;
+import com.rebuild.phoebe.domain.repository.CreativeRepository;
+import com.rebuild.phoebe.domain.repository.PlanRepository;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
+import com.rebuild.phoebe.domain.repository.SubscribeWordRepository;
+import com.rebuild.phoebe.domain.repository.UnitRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,22 +32,22 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class UnitService {
-    private final UnitMapper unitMapper;
-    private final PlanMapper planMapper;
-    private final QuestionAnswerMapper qaMapper;
-    private final CreativeMapper creativeMapper;
-    private final SubscribeWordMapper wordMapper;
+    private final UnitRepository unitRepository;
+    private final PlanRepository planRepository;
+    private final QuestionAnswerRepository qaRepository;
+    private final CreativeRepository creativeRepository;
+    private final SubscribeWordRepository wordRepository;
     private final PhoebeRules rules;
     private final Guard guard;
     private final OpLogService opLog;
 
     public List<UnitView> listByPlan(Long planId) {
         guard.plan(planId);
-        return views(unitMapper.selectList(new LambdaQueryWrapper<Unit>().eq(Unit::getPlanId, planId).orderByDesc(Unit::getId)));
+        return views(unitRepository.findByPlanIdOrderByIdDesc(planId));
     }
 
     public List<UnitView> listByAccount(Long accountId) {
-        return views(unitMapper.selectList(new LambdaQueryWrapper<Unit>().eq(Unit::getAccountId, accountId).orderByDesc(Unit::getId)));
+        return views(unitRepository.findByAccountIdOrderByIdDesc(accountId));
     }
 
     public UnitView detail(Long id) {
@@ -62,22 +59,21 @@ public class UnitService {
             return List.of();
         }
         Set<Long> planIds = units.stream().map(Unit::getPlanId).collect(Collectors.toSet());
-        Map<Long, String> planNames = planMapper.selectBatchIds(planIds).stream().collect(Collectors.toMap(Plan::getId, Plan::getName));
+        Map<Long, String> planNames = planRepository.findAllById(planIds).stream().collect(Collectors.toMap(Plan::getId, Plan::getName));
         return units.stream().map(u -> {
             UnitView v = new UnitView();
             v.setUnit(u);
             v.setPlanName(planNames.get(u.getPlanId()));
-            v.setQaCount(qaMapper.selectCount(new LambdaQueryWrapper<QuestionAnswer>().eq(QuestionAnswer::getUnitId, u.getId())));
-            v.setApprovedQaCount(qaMapper.selectCount(new LambdaQueryWrapper<QuestionAnswer>()
-                    .eq(QuestionAnswer::getUnitId, u.getId()).eq(QuestionAnswer::getAuditStatus, AuditStatus.APPROVED)));
-            v.setCreativeCount(creativeMapper.selectCount(new LambdaQueryWrapper<Creative>().eq(Creative::getUnitId, u.getId())));
+            v.setQaCount(qaRepository.countByUnitId(u.getId()));
+            v.setApprovedQaCount(qaRepository.countByUnitIdAndAuditStatus(u.getId(), AuditStatus.APPROVED));
+            v.setCreativeCount(creativeRepository.countByUnitId(u.getId()));
             v.setSubscribeWords(subscribeWords(u.getId()));
             return v;
         }).collect(Collectors.toList());
     }
 
     public List<String> subscribeWords(Long unitId) {
-        return wordMapper.selectList(new LambdaQueryWrapper<SubscribeWord>().eq(SubscribeWord::getUnitId, unitId).orderByAsc(SubscribeWord::getId))
+        return wordRepository.findByUnitIdOrderByIdAsc(unitId)
                 .stream().map(SubscribeWord::getWord).collect(Collectors.toList());
     }
 
@@ -85,7 +81,7 @@ public class UnitService {
         if (unitIds.isEmpty()) {
             return Map.of();
         }
-        return wordMapper.selectList(new LambdaQueryWrapper<SubscribeWord>().in(SubscribeWord::getUnitId, unitIds))
+        return wordRepository.findByUnitIdIn(unitIds)
                 .stream().collect(Collectors.groupingBy(SubscribeWord::getUnitId,
                         Collectors.mapping(SubscribeWord::getWord, Collectors.toList())));
     }
@@ -94,7 +90,7 @@ public class UnitService {
     @Evidence(level = EvidenceLevel.PUBLIC, source = "B", note = "一个计划下最多有100个单元")
     public Unit create(Long planId, UnitRequest req) {
         Plan plan = guard.plan(planId);
-        long count = unitMapper.selectCount(new LambdaQueryWrapper<Unit>().eq(Unit::getPlanId, planId));
+        long count = unitRepository.countByPlanId(planId);
         if (count >= rules.getMaxUnitsPerPlan()) {
             throw BizException.limit("每个计划最多 " + rules.getMaxUnitsPerPlan() + " 个单元");
         }
@@ -103,7 +99,7 @@ public class UnitService {
         u.setPlanId(planId);
         apply(u, req);
         u.setStatus(RunStatus.ACTIVE);
-        unitMapper.insert(u);
+        u = unitRepository.save(u);
         if (req.getSubscribeWords() != null) {
             replaceWords(u, req.getSubscribeWords());
         }
@@ -115,7 +111,7 @@ public class UnitService {
     public Unit update(Long id, UnitRequest req) {
         Unit u = guard.unit(id);
         apply(u, req);
-        unitMapper.updateById(u);
+        u = unitRepository.save(u);
         if (req.getSubscribeWords() != null) {
             replaceWords(u, req.getSubscribeWords());
         }
@@ -125,8 +121,9 @@ public class UnitService {
 
     private void apply(Unit u, UnitRequest req) {
         String name = req.getName().trim();
-        long dup = unitMapper.selectCount(new LambdaQueryWrapper<Unit>()
-                .eq(Unit::getPlanId, u.getPlanId()).eq(Unit::getName, name).ne(u.getId() != null, Unit::getId, u.getId()));
+        long dup = u.getId() == null
+                ? unitRepository.countByPlanIdAndName(u.getPlanId(), name)
+                : unitRepository.countByPlanIdAndNameAndIdNot(u.getPlanId(), name, u.getId());
         if (dup > 0) {
             throw BizException.badRequest("同一计划下单元名称已存在");
         }
@@ -162,13 +159,13 @@ public class UnitService {
         if (clean.size() > rules.getMaxSubscribeWordsPerUnit()) {
             throw BizException.limit("每个单元最多 " + rules.getMaxSubscribeWordsPerUnit() + " 个订阅词");
         }
-        wordMapper.delete(new LambdaQueryWrapper<SubscribeWord>().eq(SubscribeWord::getUnitId, u.getId()));
+        wordRepository.deleteByUnitId(u.getId());
         for (String w : clean) {
             SubscribeWord sw = new SubscribeWord();
             sw.setAccountId(u.getAccountId());
             sw.setUnitId(u.getId());
             sw.setWord(w);
-            wordMapper.insert(sw);
+            wordRepository.save(sw);
         }
     }
 
@@ -176,7 +173,7 @@ public class UnitService {
     public Unit setStatus(Long id, RunStatus status) {
         Unit u = guard.unit(id);
         u.setStatus(status);
-        unitMapper.updateById(u);
+        u = unitRepository.save(u);
         opLog.log(u.getAccountId(), "UNIT", id, status == RunStatus.ACTIVE ? "ENABLE" : "PAUSE", null);
         return u;
     }
@@ -184,10 +181,10 @@ public class UnitService {
     @Transactional
     public void delete(Long id) {
         Unit u = guard.unit(id);
-        qaMapper.delete(new LambdaQueryWrapper<QuestionAnswer>().eq(QuestionAnswer::getUnitId, id));
-        creativeMapper.delete(new LambdaQueryWrapper<Creative>().eq(Creative::getUnitId, id));
-        wordMapper.delete(new LambdaQueryWrapper<SubscribeWord>().eq(SubscribeWord::getUnitId, id));
-        unitMapper.deleteById(id);
+        qaRepository.deleteAll(qaRepository.findByUnitId(id));
+        creativeRepository.deleteAll(creativeRepository.findByUnitId(id));
+        wordRepository.deleteByUnitId(id);
+        unitRepository.delete(u);
         opLog.log(u.getAccountId(), "UNIT", id, "DELETE", u.getName());
     }
 }

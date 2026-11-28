@@ -143,10 +143,23 @@
 ## CPT 包词
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/cpt/quote?keyword=&startDate=&endDate=` | 询价：`{keyword, days, dailyPrice, total, monthlyPv, available, conflicts:[{from, to, mine}]}`，不透露其他广告主 |
+| GET | `/cpt/quote?keyword=&startDate=&endDate=` | 询价：`{keyword, days, dailyPrice, total, monthlyPv, available, partial, availableRanges, availableDays, availableTotal, blockReason, conflictNotes, conflicts:[{from, to, mine}]}`，不透露其他广告主 |
 | GET | `/cpt/orders` | 当前账户订单（含 `phase` 待开始/投放中/已结束/已取消、`question`、`impressions`、`clicks`） |
-| POST | `/cpt/orders` | 下单 `{qaId, keyword, startDate, endDate}`：一次性扣款；冲突 409、余额不足 402 |
+| POST | `/cpt/orders` | 下单 `{qaId, keyword, startDate, endDate, ignoreConflict}`：返回订单数组。部分冲突时不带 `ignoreConflict` 返回 409 并列出冲突时段；`ignoreConflict=true` 只购买可用日期（每段连续日期一个订单，按可用天数扣款）。黑名单、整段冲突 409，余额不足 402 |
+| POST | `/cpt/tool/sales/question/list` | 可售卖词查询 `{questionText, startTime, endTime}`：每个词返回 `isConflict`、`isConflictWithHuabiao`、`huabiaoConflictIntervals`、`timeRange`（可售时段）、`isHitAccountBlackList`、`isHitQueryBlackList`、`blackKeywords`、`isNotShortKeywordsWhite` |
 | POST | `/cpt/orders/{id}/cancel` | 取消：开始前全额退；投放中退明天起天数 |
 | GET | `/cpt/report?from=&to=` | CPT 报告：按订单统计时间范围内的展现、点击、实付 |
 
 模拟检索 `/simulator/search` 的返回中：广告项带 `billingType`（CPC/CPT），命中 CPT 时 `cpt` 字段给出订单信息；点击返回带 `billingType`。
+
+## 运营后台：任务 / 告警 / 名单（ADMIN）
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/admin/tasks` | 定时任务列表（任务名 → 说明） |
+| POST | `/admin/tasks/{name}/run` | 手动执行 `{args: []}`，返回执行记录 |
+| GET | `/admin/tasks/logs` | 执行记录（最近 50 条） |
+| GET | `/admin/alerts` | 告警记录 |
+| GET | `/admin/mails` | 邮件发件箱 |
+| GET/POST/DELETE | `/admin/decision-words` | 华表关键词黑名单 `{word, type: HUABIAO/HUABIAO_LIKE, remark}` |
+| GET/POST/DELETE | `/admin/white-list` | 名单 `{type, value, remark}`，type：HUABIAO_USER_ID_BLACKLIST / CPT_SHORT_KEYWORD_WHITE / CPT_NOTIFY_ACCOUNT_IDS |
+| GET/POST/DELETE | `/admin/huabiao-occupations` | 品专华表已售排期（模拟外部资源系统）`{word, startDate, endDate, source}` |

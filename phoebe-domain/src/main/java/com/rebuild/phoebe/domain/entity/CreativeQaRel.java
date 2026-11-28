@@ -1,15 +1,23 @@
 package com.rebuild.phoebe.domain.entity;
 
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Table;
+import org.hibernate.annotations.DynamicInsert;
+import org.hibernate.annotations.DynamicUpdate;
+import jakarta.persistence.Id;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
 import lombok.Data;
 
 /** 创意-问答关联（形式 [U]）。 */
 @Data
-@TableName("pb_creative_qa_rel")
+@Entity
+@Table(name = "pb_creative_qa_rel")
+@DynamicInsert
+@DynamicUpdate
 public class CreativeQaRel {
-    @TableId(type = IdType.AUTO)
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     private Long creativeId;
     private Long qaId;

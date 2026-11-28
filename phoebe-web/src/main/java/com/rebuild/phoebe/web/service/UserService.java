@@ -1,13 +1,12 @@
 package com.rebuild.phoebe.web.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.rebuild.phoebe.common.BizException;
 import com.rebuild.phoebe.common.ErrorCode;
 import com.rebuild.phoebe.common.UserContext;
 import com.rebuild.phoebe.domain.dto.AccountRequest;
 import com.rebuild.phoebe.domain.entity.Account;
 import com.rebuild.phoebe.domain.entity.User;
-import com.rebuild.phoebe.domain.mapper.UserMapper;
+import com.rebuild.phoebe.domain.repository.UserRepository;
 import com.rebuild.phoebe.domain.service.AccountService;
 import com.rebuild.phoebe.web.security.JwtService;
 import lombok.RequiredArgsConstructor;
@@ -22,13 +21,13 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class UserService {
-    private final UserMapper userMapper;
+    private final UserRepository userRepository;
     private final AccountService accountService;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
 
     public Map<String, Object> login(String username, String password) {
-        User u = userMapper.selectOne(new LambdaQueryWrapper<User>().eq(User::getUsername, username));
+        User u = userRepository.findByUsername(username).orElse(null);
         if (u == null || !"ACTIVE".equals(u.getStatus()) || !passwordEncoder.matches(password, u.getPasswordHash())) {
             throw new BizException(ErrorCode.UNAUTHORIZED, "用户名或密码错误");
         }
@@ -41,7 +40,7 @@ public class UserService {
 
     public Map<String, Object> me() {
         UserContext.CurrentUser cu = UserContext.get();
-        User u = userMapper.selectById(cu.userId());
+        User u = userRepository.findById(cu.userId()).orElse(null);
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("user", u);
         m.put("actingAccountId", cu.accountId());
@@ -55,7 +54,7 @@ public class UserService {
         if (req.getUsername() == null || req.getUsername().isBlank() || req.getPassword() == null || req.getPassword().length() < 6) {
             throw BizException.badRequest("请填写登录用户名和不少于6位的密码");
         }
-        if (userMapper.selectCount(new LambdaQueryWrapper<User>().eq(User::getUsername, req.getUsername())) > 0) {
+        if (userRepository.existsByUsername(req.getUsername())) {
             throw BizException.badRequest("用户名已存在");
         }
         Account a = accountService.create(req);
@@ -66,7 +65,7 @@ public class UserService {
         u.setDisplayName(a.getCompanyName());
         u.setRole(UserContext.Role.ADVERTISER);
         u.setStatus("ACTIVE");
-        userMapper.insert(u);
+        userRepository.save(u);
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("account", a);
         m.put("user", u);
@@ -74,6 +73,6 @@ public class UserService {
     }
 
     public List<User> users() {
-        return userMapper.selectList(new LambdaQueryWrapper<User>().orderByAsc(User::getId));
+        return userRepository.findAllByOrderByIdAsc();
     }
 }

@@ -1,10 +1,9 @@
 package com.rebuild.phoebe.simulator.library;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.rebuild.phoebe.common.UserContext;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.entity.QuestionLibrary;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.service.Guard;
 import com.rebuild.phoebe.domain.service.UnitService;
 import lombok.RequiredArgsConstructor;
@@ -21,7 +20,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class RecommendService {
     private final QuestionLibraryProvider provider;
-    private final QuestionAnswerMapper qaMapper;
+    private final QuestionAnswerRepository qaRepository;
     private final UnitService unitService;
     private final Guard guard;
 
@@ -47,8 +46,7 @@ public class RecommendService {
     private List<Map<String, Object>> mark(List<QuestionLibrary> list) {
         Long accountId = UserContext.get() == null ? null : UserContext.get().accountId();
         Set<String> used = accountId == null ? Set.of()
-                : qaMapper.selectList(new LambdaQueryWrapper<QuestionAnswer>().eq(QuestionAnswer::getAccountId, accountId)
-                        .select(QuestionAnswer::getQuestion)).stream().map(QuestionAnswer::getQuestion).collect(Collectors.toSet());
+                : qaRepository.findByAccountId(accountId).stream().map(QuestionAnswer::getQuestion).collect(Collectors.toSet());
         return list.stream().map(q -> {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", q.getId());

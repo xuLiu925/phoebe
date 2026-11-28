@@ -29,15 +29,12 @@ spring:
       encoding: UTF-8
       continue-on-error: false
 
-mybatis-plus:
-  configuration:
-    map-underscore-to-camel-case: true
-  global-config:
-    banner: false
-    db-config:
-      logic-delete-field: deleted
-      logic-delete-value: 1
-      logic-not-delete-value: 0
+  jpa:
+    # 表结构以 db/schema.sql 为准，Hibernate 不建表、不校验
+    hibernate:
+      ddl-auto: none
+    # 关闭 OSIV：实体只在服务层事务内受管，避免视图渲染阶段的懒加载与脏写
+    open-in-view: false
 
 springdoc:
   swagger-ui:
@@ -67,12 +64,27 @@ phoebe:
     answer-min-chars: 160
     answer-max-chars: 19998
     excel-max-rows: 100
+    max-qas-per-unit-batch-import: 100
+    cpt-keyword-min-bytes: 4
   simulator:
     min-price: 0.30
     base-ctr: 0.05
     search-list-position: 4
     question-page-position: 1
     ad-slots: 2
+  # 运行模式：web（默认）/ task（由 application-task.yml 设置）
+  env: web
+  # 告警：落库 pb_alert；配置 webhook 后同时推送机器人（钉钉/飞书/企业微信等通用文本消息）
+  alert:
+    webhook-url: ${PHOEBE_ALERT_WEBHOOK:}
+  monitor:
+    app-name: PHOEBE
+    online: false
+  task:
+    cpt-conflict:
+      mail-from: phoebe-noreply@example.com
+      pm-emails: pm@example.com
+      extra-emails:
   # CPT 包词（定价与期限规则为示例 [U]）
   cpt:
     base-daily-price: 100

@@ -131,3 +131,17 @@ INSERT IGNORE INTO pb_question_library (id, question, answer, keywords, pv, qual
 (18, '眼袋怎么消除比较有效？', NULL, '眼袋,眼霜', 41000, 0, 'ZHIDAO'),
 (19, '眼霜可以涂上眼皮吗？', NULL, '眼霜,上眼皮', 11000, 0, 'ZHIDAO'),
 (20, '面霜什么牌子保湿效果好？', NULL, '面霜,保湿,牌子', 24000, 0, 'ZHIDAO');
+
+-- 华表关键词黑名单（演示）
+INSERT IGNORE INTO pb_decision_word (id, word, type, remark, deleted, created_at, updated_at) VALUES
+(1, '祛斑霜', 'HUABIAO', '演示：精确匹配', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+(2, '医美', 'HUABIAO_LIKE', '演示：包含即命中', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+(3, '三甲', 'HUABIAO_LIKE', '演示：包含即命中', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+
+-- 名单（演示）：短词白名单
+INSERT IGNORE INTO pb_white_list (id, type, item_value, remark, deleted, created_at, updated_at) VALUES
+(1, 'CPT_SHORT_KEYWORD_WHITE', 'SK', '演示：短词白名单', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+
+-- 品专华表已售排期（演示）：“面霜”第 3~9 天已被买断
+INSERT IGNORE INTO pb_huabiao_occupation (id, word, start_date, end_date, source, created_at, updated_at) VALUES
+(1, '面霜', CURRENT_DATE + INTERVAL '3' DAY, CURRENT_DATE + INTERVAL '9' DAY, '品专', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);

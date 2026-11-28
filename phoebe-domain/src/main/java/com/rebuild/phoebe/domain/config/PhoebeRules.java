@@ -26,6 +26,9 @@ public class PhoebeRules {
     @Evidence(level = EvidenceLevel.PUBLIC, source = "B", note = "每个单元下最多有100条问答")
     private int maxQasPerUnit = 100;
 
+    @Evidence(level = EvidenceLevel.CONFIRMED, note = "原项目批量导入来源的单元问答上限与普通上限分开配置；数值 [U]")
+    private int maxQasPerUnitBatchImport = 100;
+
     @Evidence(level = EvidenceLevel.PUBLIC, source = "A,B", note = "一个计划下最多2套中间页")
     private int maxMiddlePagesPerPlan = 2;
 
@@ -65,6 +68,9 @@ public class PhoebeRules {
 
     @Evidence(level = EvidenceLevel.UNKNOWN)
     private int maxSubscribeWordsPerUnit = 50;
+
+    @Evidence(level = EvidenceLevel.CONFIRMED, note = "原项目 CPT 问题按 GBK 字节数校验最小长度、短词走白名单；数值 [U]")
+    private int cptKeywordMinBytes = 4;
 
     @Evidence(level = EvidenceLevel.UNKNOWN, note = "每计划 IP 排除上限为示例值")
     private int maxExcludedIpsPerPlan = 100;

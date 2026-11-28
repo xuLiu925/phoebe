@@ -1,7 +1,5 @@
 package com.rebuild.phoebe.simulator.cpt;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.rebuild.phoebe.common.BizException;
 import com.rebuild.phoebe.common.Evidence;
 import com.rebuild.phoebe.common.EvidenceLevel;
@@ -12,13 +10,17 @@ import com.rebuild.phoebe.domain.entity.ImpressionLog;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.entity.QuestionLibrary;
 import com.rebuild.phoebe.domain.enums.AuditStatus;
-import com.rebuild.phoebe.domain.mapper.ClickLogMapper;
-import com.rebuild.phoebe.domain.mapper.CptOrderMapper;
-import com.rebuild.phoebe.domain.mapper.ImpressionLogMapper;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
+import com.rebuild.phoebe.domain.repository.ClickLogRepository;
+import com.rebuild.phoebe.domain.repository.CptOrderRepository;
+import com.rebuild.phoebe.domain.repository.ImpressionLogRepository;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.service.AccountService;
 import com.rebuild.phoebe.domain.service.Guard;
 import com.rebuild.phoebe.domain.service.OpLogService;
+import com.rebuild.phoebe.domain.validate.CptCheckService;
+import com.rebuild.phoebe.domain.validate.dto.CheckResult;
+import com.rebuild.phoebe.domain.validate.dto.CptBizObject;
+import com.rebuild.phoebe.domain.validate.dto.CptDateRange;
 import com.rebuild.phoebe.simulator.library.QuestionLibraryProvider;
 import com.rebuild.phoebe.simulator.match.TextSimilarity;
 import lombok.Data;
@@ -55,15 +57,16 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Evidence(level = EvidenceLevel.CONFIRMED, note = "CPT 优先级与四条售卖规则为已确认；退款与多词命中规则为推测")
 public class CptService {
-    private final CptOrderMapper mapper;
-    private final QuestionAnswerMapper qaMapper;
-    private final ImpressionLogMapper impressionMapper;
-    private final ClickLogMapper clickMapper;
+    private final CptOrderRepository repository;
+    private final QuestionAnswerRepository qaRepository;
+    private final ImpressionLogRepository impressionRepository;
+    private final ClickLogRepository clickRepository;
     private final QuestionLibraryProvider library;
     private final AccountService accountService;
     private final Guard guard;
     private final OpLogService opLog;
     private final CptProperties props;
+    private final CptCheckService cptCheckService;
 
     @Data
     public static class Quote {
@@ -77,6 +80,16 @@ public class CptService {
         private boolean available;
         /** 与已售订单冲突的日期段（不透露其他广告主信息）。 */
         private List<Map<String, Object>> conflicts = new ArrayList<>();
+        /** 去掉 CPT 冲突与品专华表冲突后可购买的时段。 */
+        private List<CptDateRange> availableRanges = new ArrayList<>();
+        private long availableDays;
+        private BigDecimal availableTotal = BigDecimal.ZERO;
+        /** 部分日期可买：可以“忽略冲突，只购买可用日期”。 */
+        private boolean partial;
+        /** 不能购买的原因（黑名单、整段冲突等）。 */
+        private String blockReason;
+        /** 被忽略的冲突说明。 */
+        private List<String> conflictNotes = new ArrayList<>();
     }
 
     // ------------------------------------------------------------------ 询价
@@ -105,8 +118,37 @@ public class CptService {
             c.put("mine", isMine(o.getAccountId()));
             q.getConflicts().add(c);
         }
-        q.setAvailable(q.getConflicts().isEmpty());
+        // 走 CPT 过滤链（忽略部分冲突），算出真正可买的时段
+        CheckResult<CptBizObject> r = cptCheckService.check(toBiz(currentAccountId(), null, keyword, norm, start, end, true));
+        if (r.isPassed()) {
+            q.setAvailableRanges(r.getData().getAvailableRanges());
+            q.setAvailableDays(r.getData().availableDays());
+            q.setAvailableTotal(daily.multiply(BigDecimal.valueOf(q.getAvailableDays())));
+            q.setConflictNotes(r.getData().getIgnoredConflicts());
+        } else {
+            q.setBlockReason(r.getError().getMsg());
+        }
+        q.setAvailable(r.isPassed() && q.getAvailableDays() == days);
+        q.setPartial(r.isPassed() && q.getAvailableDays() > 0 && q.getAvailableDays() < days);
         return q;
+    }
+
+    private Long currentAccountId() {
+        UserContext.CurrentUser u = UserContext.get();
+        return u == null ? null : u.accountId();
+    }
+
+    private static CptBizObject toBiz(Long accountId, Long qaId, String keyword, String norm, LocalDate start,
+                                      LocalDate end, boolean ignoreConflict) {
+        CptBizObject biz = new CptBizObject();
+        biz.setAccountId(accountId);
+        biz.setQaId(qaId);
+        biz.setKeyword(keyword.trim());
+        biz.setKeywordNorm(norm);
+        biz.setStartDate(start);
+        biz.setEndDate(end);
+        biz.setIgnoreConflict(ignoreConflict);
+        return biz;
     }
 
     /** 词相关问题的月检索量（模拟问答知识库），作为定价依据 [U]。 */
@@ -121,37 +163,55 @@ public class CptService {
 
     @Transactional
     public CptOrder create(Long qaId, String keyword, LocalDate start, LocalDate end) {
+        return create(qaId, keyword, start, end, false).get(0);
+    }
+
+    /**
+     * 下单。部分日期冲突时：ignoreConflict=false 报错并列出冲突日期；
+     * ignoreConflict=true 只购买可用日期，每段连续日期生成一个订单，按可用天数扣款。
+     */
+    @Transactional
+    public List<CptOrder> create(Long qaId, String keyword, LocalDate start, LocalDate end, boolean ignoreConflict) {
         QuestionAnswer qa = guard.qa(qaId);
         if (qa.getAuditStatus() != AuditStatus.APPROVED) {
             throw BizException.state("只能为审核通过（有效）的问答购买 CPT [I]");
         }
+        String norm = normalizeKeyword(keyword);
+        validateDates(start, end);
         Quote q = quote(keyword, start, end);
-        if (!q.isAvailable()) {
-            throw BizException.state("所选日期内该词已被包断（同一个词同一天只卖给一家）");
+        CptBizObject biz = cptCheckService.checkOrThrow(
+                toBiz(qa.getAccountId(), qaId, keyword, norm, start, end, ignoreConflict));
+        BigDecimal total = q.getDailyPrice().multiply(BigDecimal.valueOf(biz.availableDays()));
+        accountService.charge(qa.getAccountId(), total, "CPT 包词「" + q.getKeyword() + "」"
+                + CptDateRange.join(biz.getAvailableRanges()));
+        List<CptOrder> created = new ArrayList<>();
+        for (CptDateRange range : biz.getAvailableRanges()) {
+            CptOrder o = new CptOrder();
+            o.setAccountId(qa.getAccountId());
+            o.setPlanId(qa.getPlanId());
+            o.setUnitId(qa.getUnitId());
+            o.setQaId(qaId);
+            o.setKeyword(q.getKeyword());
+            o.setKeywordNorm(norm);
+            o.setStartDate(range.getStart());
+            o.setEndDate(range.getEnd());
+            o.setDailyPrice(q.getDailyPrice());
+            o.setTotalPrice(q.getDailyPrice().multiply(BigDecimal.valueOf(range.days())));
+            o.setRefundAmount(BigDecimal.ZERO);
+            o.setStatus(CptOrder.ACTIVE);
+            o = repository.save(o);
+            created.add(o);
+            opLog.log(o.getAccountId(), "CPT", o.getId(), "CREATE",
+                    "「" + o.getKeyword() + "」" + range.toDateRangeString() + " 共 " + range.days() + " 天，扣款 "
+                            + o.getTotalPrice()
+                            + (biz.getIgnoredConflicts().isEmpty() ? "" : "（已忽略：" + String.join("；", biz.getIgnoredConflicts()) + "）"));
         }
-        accountService.charge(qa.getAccountId(), q.getTotal(), "CPT 包词「" + q.getKeyword() + "」" + start + "~" + end);
-        CptOrder o = new CptOrder();
-        o.setAccountId(qa.getAccountId());
-        o.setPlanId(qa.getPlanId());
-        o.setUnitId(qa.getUnitId());
-        o.setQaId(qaId);
-        o.setKeyword(q.getKeyword());
-        o.setKeywordNorm(normalizeKeyword(keyword));
-        o.setStartDate(start);
-        o.setEndDate(end);
-        o.setDailyPrice(q.getDailyPrice());
-        o.setTotalPrice(q.getTotal());
-        o.setRefundAmount(BigDecimal.ZERO);
-        o.setStatus(CptOrder.ACTIVE);
-        mapper.insert(o);
-        opLog.log(o.getAccountId(), "CPT", o.getId(), "CREATE",
-                "「" + o.getKeyword() + "」" + start + "~" + end + " 共 " + q.getDays() + " 天，扣款 " + q.getTotal());
-        return decorate(List.of(mapper.selectById(o.getId()))).get(0);
+        return decorate(created.stream().map(o -> repository.findById(o.getId()).orElse(null)).collect(Collectors.toList()));
     }
 
     @Transactional
     public CptOrder cancel(Long id) {
-        CptOrder o = mapper.selectById(id);
+        CptOrder o = repository.findById(id).orElse(null);
         if (o == null) {
             throw BizException.notFound("CPT 订单");
         }
@@ -170,7 +230,7 @@ public class CptService {
         o.setStatus(CptOrder.CANCELED);
         o.setRefundAmount(refund);
         o.setCanceledAt(LocalDateTime.now());
-        mapper.updateById(o);
+        o = repository.save(o);
         accountService.refund(o.getAccountId(), refund, "取消 CPT 包词「" + o.getKeyword() + "」");
         opLog.log(o.getAccountId(), "CPT", id, "CANCEL", "退款 " + refund + "（" + refundDays + " 天）");
         return decorate(List.of(o)).get(0);
@@ -179,8 +239,7 @@ public class CptService {
     // ------------------------------------------------------------------ 查询
 
     public List<CptOrder> list(Long accountId) {
-        return decorate(mapper.selectList(new LambdaQueryWrapper<CptOrder>()
-                .eq(CptOrder::getAccountId, accountId).orderByDesc(CptOrder::getId)));
+        return decorate(repository.findByAccountIdOrderByIdDesc(accountId));
     }
 
     /** CPT 报告：按订单统计时间范围内的展现、点击（CPT 不进入 CPC 日报，单独统计）。 */
@@ -193,9 +252,8 @@ public class CptService {
             long imp = 0;
             long clk = 0;
             if (!f.isAfter(t)) {
-                imp = impressionMapper.selectCount(new LambdaQueryWrapper<ImpressionLog>()
-                        .eq(ImpressionLog::getCptOrderId, o.getId())
-                        .ge(ImpressionLog::getCreatedAt, f.atStartOfDay()).lt(ImpressionLog::getCreatedAt, t.plusDays(1).atStartOfDay()));
+                imp = impressionRepository.countByCptOrderIdAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(
+                        o.getId(), f.atStartOfDay(), t.plusDays(1).atStartOfDay());
                 clk = countClicks(o.getId(), f, t);
             }
             Map<String, Object> m = new LinkedHashMap<>();
@@ -215,14 +273,12 @@ public class CptService {
     }
 
     private long countClicks(Long orderId, LocalDate f, LocalDate t) {
-        List<Object> impIds = impressionMapper.selectObjs(new QueryWrapper<ImpressionLog>().select("id").eq("cpt_order_id", orderId));
+        List<Long> impIds = impressionRepository.findIdsByCptOrderId(orderId);
         if (impIds.isEmpty()) {
             return 0;
         }
-        return clickMapper.selectCount(new LambdaQueryWrapper<ClickLog>()
-                .in(ClickLog::getImpressionId, impIds)
-                .eq(ClickLog::getClickType, ClickLog.QA_ENTRY)
-                .ge(ClickLog::getCreatedAt, f.atStartOfDay()).lt(ClickLog::getCreatedAt, t.plusDays(1).atStartOfDay()));
+        return clickRepository.countByImpressionIdInAndClickTypeAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(
+                impIds, ClickLog.QA_ENTRY, f.atStartOfDay(), t.plusDays(1).atStartOfDay());
     }
 
     /**
@@ -234,9 +290,7 @@ public class CptService {
         if (q.isEmpty()) {
             return List.of();
         }
-        return mapper.selectList(new LambdaQueryWrapper<CptOrder>()
-                        .eq(CptOrder::getStatus, CptOrder.ACTIVE)
-                        .le(CptOrder::getStartDate, date).ge(CptOrder::getEndDate, date))
+        return repository.findByStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(CptOrder.ACTIVE, date, date)
                 .stream()
                 .filter(o -> q.contains(o.getKeywordNorm()))
                 .sorted(Comparator.comparingInt((CptOrder o) -> o.getKeywordNorm().length()).reversed().thenComparing(CptOrder::getId))
@@ -247,11 +301,10 @@ public class CptService {
 
     private List<CptOrder> overlapping(String norm, LocalDate start, LocalDate end, Long excludeId) {
         // 已取消的订单立即停止投放并释放排期
-        return mapper.selectList(new LambdaQueryWrapper<CptOrder>()
-                .eq(CptOrder::getKeywordNorm, norm)
-                .eq(CptOrder::getStatus, CptOrder.ACTIVE)
-                .le(CptOrder::getStartDate, end).ge(CptOrder::getEndDate, start)
-                .ne(excludeId != null, CptOrder::getId, excludeId));
+        return repository.findByKeywordNormAndStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(norm, CptOrder.ACTIVE, end, start)
+                .stream()
+                .filter(o -> excludeId == null || !excludeId.equals(o.getId()))
+                .collect(Collectors.toList());
     }
 
     private String normalizeKeyword(String keyword) {
@@ -291,7 +344,7 @@ public class CptService {
             return orders;
         }
         Set<Long> qaIds = orders.stream().map(CptOrder::getQaId).collect(Collectors.toSet());
-        Map<Long, String> questions = qaMapper.selectBatchIds(qaIds).stream()
+        Map<Long, String> questions = qaRepository.findAllById(qaIds).stream()
                 .collect(Collectors.toMap(QuestionAnswer::getId, QuestionAnswer::getQuestion));
         LocalDate today = LocalDate.now();
         for (CptOrder o : orders) {
@@ -305,7 +358,7 @@ public class CptService {
             } else {
                 o.setPhase("投放中");
             }
-            o.setImpressions(impressionMapper.selectCount(new LambdaQueryWrapper<ImpressionLog>().eq(ImpressionLog::getCptOrderId, o.getId())));
+            o.setImpressions(impressionRepository.countByCptOrderId(o.getId()));
             o.setClicks(countClicks(o.getId(), o.getStartDate(), o.getEndDate()));
         }
         return orders;

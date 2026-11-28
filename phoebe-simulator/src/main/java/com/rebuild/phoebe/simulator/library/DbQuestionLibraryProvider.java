@@ -1,8 +1,7 @@
 package com.rebuild.phoebe.simulator.library;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.rebuild.phoebe.domain.entity.QuestionLibrary;
-import com.rebuild.phoebe.domain.mapper.QuestionLibraryMapper;
+import com.rebuild.phoebe.domain.repository.QuestionLibraryRepository;
 import com.rebuild.phoebe.simulator.match.TextSimilarity;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -17,10 +16,10 @@ import java.util.stream.Collectors;
 @Component
 @RequiredArgsConstructor
 public class DbQuestionLibraryProvider implements QuestionLibraryProvider {
-    private final QuestionLibraryMapper mapper;
+    private final QuestionLibraryRepository repository;
 
     private List<QuestionLibrary> all() {
-        return mapper.selectList(new LambdaQueryWrapper<QuestionLibrary>().orderByDesc(QuestionLibrary::getPv));
+        return repository.findAllByOrderByPvDesc();
     }
 
     private static boolean hit(QuestionLibrary q, String kw) {

@@ -51,6 +51,14 @@ public final class TextRules {
         return s != null && CONSECUTIVE_PUNCT.matcher(s).find();
     }
 
+    /** 包断词归一化：去掉标点、符号、空白并转小写（与 CPT 订单 keyword_norm 一致）。 */
+    public static String normalizeKeyword(String s) {
+        if (s == null) {
+            return "";
+        }
+        return s.replaceAll("[\\p{P}\\p{S}\\s]", "").toLowerCase();
+    }
+
     /** 去掉富文本 HTML 标签，用于答案字数统计。 */
     public static String stripHtml(String s) {
         if (s == null) {

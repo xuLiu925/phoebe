@@ -3,6 +3,7 @@ package com.rebuild.phoebe.web.controller;
 import com.rebuild.phoebe.common.Result;
 import com.rebuild.phoebe.common.UserContext;
 import com.rebuild.phoebe.domain.entity.CptOrder;
+import com.rebuild.phoebe.domain.service.cpt.CptQuestionToolService;
 import com.rebuild.phoebe.simulator.cpt.CptService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -27,6 +28,20 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class CptController {
     private final CptService cptService;
+    private final CptQuestionToolService cptQuestionToolService;
+
+    public record CptQuestionCoverRangeReq(String questionText,
+                                           @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startTime,
+                                           @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endTime) {
+    }
+
+    @Operation(summary = "可售卖词查询工具：批量查询词的可售时段、CPT/华表冲突、黑名单、短词")
+    @PostMapping("/tool/sales/question/list")
+    public Result<List<CptQuestionToolService.CptQuestionCoverRangeVo>> queryCptQuestionCoverRanges(
+            @RequestBody CptQuestionCoverRangeReq req) {
+        return Result.ok(cptQuestionToolService.queryCptQuestionCoverRanges(UserContext.requireAccountId(),
+                req.questionText(), req.startTime(), req.endTime()));
+    }
 
     @Operation(summary = "询价：日单价、总价与排期冲突（不透露其他广告主）")
     @GetMapping("/quote")
@@ -44,13 +59,15 @@ public class CptController {
 
     public record CreateRequest(Long qaId, String keyword,
                                 @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
-                                @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
+                                @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
+                                Boolean ignoreConflict) {
     }
 
-    @Operation(summary = "下单：一次性从余额扣除 天数×日单价")
+    @Operation(summary = "下单：一次性从余额扣除 可用天数×日单价；ignoreConflict=true 时部分冲突只购买可用日期（可能生成多个订单）")
     @PostMapping("/orders")
-    public Result<CptOrder> create(@RequestBody CreateRequest req) {
-        return Result.ok(cptService.create(req.qaId(), req.keyword(), req.startDate(), req.endDate()));
+    public Result<List<CptOrder>> create(@RequestBody CreateRequest req) {
+        return Result.ok(cptService.create(req.qaId(), req.keyword(), req.startDate(), req.endDate(),
+                Boolean.TRUE.equals(req.ignoreConflict())));
     }
 
     @Operation(summary = "取消：开始前全额退款；投放中退还明天起的天数")

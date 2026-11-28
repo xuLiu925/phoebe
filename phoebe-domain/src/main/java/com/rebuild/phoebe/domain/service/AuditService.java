@@ -1,8 +1,9 @@
 package com.rebuild.phoebe.domain.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.rebuild.phoebe.domain.repository.Pages;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.jpa.domain.Specification;
+import java.util.ArrayList;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rebuild.phoebe.common.BizException;
@@ -12,7 +13,7 @@ import com.rebuild.phoebe.domain.config.AuditProperties;
 import com.rebuild.phoebe.domain.entity.AuditTask;
 import com.rebuild.phoebe.domain.enums.AuditStatus;
 import com.rebuild.phoebe.domain.enums.AuditTargetType;
-import com.rebuild.phoebe.domain.mapper.AuditTaskMapper;
+import com.rebuild.phoebe.domain.repository.AuditTaskRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
@@ -28,7 +29,7 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class AuditService {
-    private final AuditTaskMapper mapper;
+    private final AuditTaskRepository repository;
     private final AuditProperties props;
     private final ContentChecker checker;
     private final ObjectMapper objectMapper;
@@ -38,12 +39,10 @@ public class AuditService {
     @Transactional
     public AuditTask submit(Long accountId, AuditTargetType type, Long targetId, int version,
                             String title, Object snapshot, List<String> preCheckWarnings) {
-        // 同一对象的旧待审任务作废
-        mapper.update(null, new LambdaUpdateWrapper<AuditTask>()
-                .set(AuditTask::getStatus, AuditStatus.CANCELED)
-                .eq(AuditTask::getTargetType, type)
-                .eq(AuditTask::getTargetId, targetId)
-                .eq(AuditTask::getStatus, AuditStatus.PENDING));
+        // 同一对象的旧待审任务作废（逐条改状态，持久化上下文中的实体同步更新）
+        List<AuditTask> stale = repository.findByTargetTypeAndTargetIdAndStatus(type, targetId, AuditStatus.PENDING);
+        stale.forEach(old -> old.setStatus(AuditStatus.CANCELED));
+        repository.saveAll(stale);
 
         String snapshotJson = toJson(snapshot);
         List<String> banned = checker.bannedWords(snapshotJson);
@@ -64,21 +63,19 @@ public class AuditService {
             pre.append(String.join("；", preCheckWarnings));
         }
         t.setPreCheckResult(pre.length() == 0 ? "机器预审通过" : truncate(pre.toString(), 500));
-        mapper.insert(t);
+        t = repository.save(t);
 
         if (!banned.isEmpty()) {
-            decide(t, false, "机器预审拒绝：含违禁词 " + String.join("、", banned), null);
+            t = decide(t, false, "机器预审拒绝：含违禁词 " + String.join("、", banned), null);
         } else if (props.isAutoApprove()) {
-            decide(t, true, "自动审核通过（模拟）", null);
+            t = decide(t, true, "自动审核通过（模拟）", null);
         }
         return t;
     }
 
     @Transactional
     public AuditTask approve(Long taskId, String remark) {
-        AuditTask t = pending(taskId);
-        decide(t, true, remark, UserContext.userIdOrNull());
-        return t;
+        return decide(pending(taskId), true, remark, UserContext.userIdOrNull());
     }
 
     @Transactional
@@ -86,13 +83,11 @@ public class AuditService {
         if (reason == null || reason.isBlank()) {
             throw BizException.badRequest("拒绝时必须填写拒绝理由");
         }
-        AuditTask t = pending(taskId);
-        decide(t, false, reason, UserContext.userIdOrNull());
-        return t;
+        return decide(pending(taskId), false, reason, UserContext.userIdOrNull());
     }
 
     private AuditTask pending(Long taskId) {
-        AuditTask t = mapper.selectById(taskId);
+        AuditTask t = repository.findById(taskId).orElse(null);
         if (t == null) {
             throw BizException.notFound("审核任务");
         }
@@ -102,36 +97,42 @@ public class AuditService {
         return t;
     }
 
-    private void decide(AuditTask t, boolean approved, String reason, Long auditorId) {
+    private AuditTask decide(AuditTask t, boolean approved, String reason, Long auditorId) {
         t.setStatus(approved ? AuditStatus.APPROVED : AuditStatus.REJECTED);
         t.setReason(reason);
         t.setAuditorId(auditorId);
         t.setAuditedAt(LocalDateTime.now());
-        mapper.updateById(t);
+        AuditTask saved = repository.save(t);
         AuditTargetHandler h = handlers.orderedStream()
-                .filter(x -> x.type() == t.getTargetType())
+                .filter(x -> x.type() == saved.getTargetType())
                 .findFirst()
-                .orElseThrow(() -> new IllegalStateException("no audit handler for " + t.getTargetType()));
+                .orElseThrow(() -> new IllegalStateException("no audit handler for " + saved.getTargetType()));
         if (approved) {
-            h.onApproved(t);
+            h.onApproved(saved);
         } else {
-            h.onRejected(t, reason);
+            h.onRejected(saved, reason);
         }
-        opLog.log(t.getAccountId(), "AUDIT", t.getId(), approved ? "APPROVE" : "REJECT",
-                t.getTargetType() + "#" + t.getTargetId() + " " + (reason == null ? "" : reason));
+        opLog.log(saved.getAccountId(), "AUDIT", saved.getId(), approved ? "APPROVE" : "REJECT",
+                saved.getTargetType() + "#" + saved.getTargetId() + " " + (reason == null ? "" : reason));
+        return saved;
     }
 
     public PageResult<AuditTask> page(AuditStatus status, AuditTargetType type, int pageNo, int size) {
-        LambdaQueryWrapper<AuditTask> w = new LambdaQueryWrapper<AuditTask>()
-                .eq(status != null, AuditTask::getStatus, status)
-                .eq(type != null, AuditTask::getTargetType, type)
-                .orderByDesc(AuditTask::getId);
-        Page<AuditTask> p = mapper.selectPage(new Page<>(pageNo, size), w);
-        return new PageResult<>(p.getTotal(), p.getRecords());
+        Specification<AuditTask> spec = (root, q, cb) -> {
+            List<Predicate> ps = new ArrayList<>();
+            if (status != null) {
+                ps.add(cb.equal(root.get("status"), status));
+            }
+            if (type != null) {
+                ps.add(cb.equal(root.get("targetType"), type));
+            }
+            return cb.and(ps.toArray(new Predicate[0]));
+        };
+        return Pages.result(repository.findAll(spec, Pages.idDesc(pageNo, size)));
     }
 
     public AuditTask get(Long id) {
-        AuditTask t = mapper.selectById(id);
+        AuditTask t = repository.findById(id).orElse(null);
         if (t == null) {
             throw BizException.notFound("审核任务");
         }

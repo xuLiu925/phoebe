@@ -1,6 +1,16 @@
 package com.rebuild.phoebe.domain.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.Tuple;
+import jakarta.persistence.TupleElement;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Path;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Selection;
+import com.rebuild.phoebe.domain.enums.Channel;
 import com.rebuild.phoebe.common.BizException;
 import com.rebuild.phoebe.domain.entity.DailyStat;
 import com.rebuild.phoebe.domain.entity.MiddlePage;
@@ -9,12 +19,12 @@ import com.rebuild.phoebe.domain.entity.Plan;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.entity.Unit;
 import com.rebuild.phoebe.domain.enums.Device;
-import com.rebuild.phoebe.domain.mapper.DailyStatMapper;
-import com.rebuild.phoebe.domain.mapper.MiddlePageMapper;
-import com.rebuild.phoebe.domain.mapper.MpDailyStatMapper;
-import com.rebuild.phoebe.domain.mapper.PlanMapper;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
-import com.rebuild.phoebe.domain.mapper.UnitMapper;
+import com.rebuild.phoebe.domain.repository.DailyStatRepository;
+import com.rebuild.phoebe.domain.repository.MiddlePageRepository;
+import com.rebuild.phoebe.domain.repository.MpDailyStatRepository;
+import com.rebuild.phoebe.domain.repository.PlanRepository;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
+import com.rebuild.phoebe.domain.repository.UnitRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -39,12 +49,13 @@ import java.util.stream.Collectors;
 public class ReportService {
     public enum Level { ACCOUNT, PLAN, UNIT, QA, MIDDLE_PAGE }
 
-    private final DailyStatMapper statMapper;
-    private final MpDailyStatMapper mpStatMapper;
-    private final PlanMapper planMapper;
-    private final UnitMapper unitMapper;
-    private final QuestionAnswerMapper qaMapper;
-    private final MiddlePageMapper middlePageMapper;
+    private final DailyStatRepository statRepository;
+    private final MpDailyStatRepository mpStatRepository;
+    private final PlanRepository planRepository;
+    private final UnitRepository unitRepository;
+    private final QuestionAnswerRepository qaRepository;
+    private final MiddlePageRepository middlePageRepository;
+    private final EntityManager entityManager;
 
     /** 流量类型 [P:A 截图]：全部 / 知道 / 宝宝知道（不含app）/ 宝宝知道app。网页搜索流量计入“知道” [I]。 */
     public enum Flow { ALL, ZHIDAO, BAOBAO, BAOBAO_APP }
@@ -86,21 +97,16 @@ public class ReportService {
             result.put("trend", mpTrend(accountId, f, t, device, planId, ch));
             return result;
         }
-        String groupCol = switch (level) {
-            case PLAN -> "plan_id";
-            case UNIT -> "unit_id";
-            case QA -> "qa_id";
-            default -> "account_id";
+        String groupAttr = switch (level) {
+            case PLAN -> "planId";
+            case UNIT -> "unitId";
+            case QA -> "qaId";
+            default -> "accountId";
         };
-        QueryWrapper<DailyStat> w = base(accountId, f, t, device, planId, unitId, ch);
-        if (byRegion) {
-            w.select(groupCol + " AS target_id", "region AS region", "SUM(impressions) AS impressions", "SUM(clicks) AS clicks", "SUM(cost) AS cost")
-                    .groupBy(groupCol, "region");
-        } else {
-            w.select(groupCol + " AS target_id", "SUM(impressions) AS impressions", "SUM(clicks) AS clicks", "SUM(cost) AS cost")
-                    .groupBy(groupCol);
-        }
-        List<Map<String, Object>> raw = statMapper.selectMaps(w);
+        StatFilter filter = new StatFilter(accountId, f, t, device, planId, unitId, ch);
+        List<Map<String, Object>> raw = aggregate(DailyStat.class, filter,
+                byRegion ? List.of(groupAttr, "region") : List.of(groupAttr), List.of("target_id", "region"),
+                DAILY_SUMS, false);
         Set<Long> ids = raw.stream().map(r -> StatService.toLong(r.get("target_id"))).collect(Collectors.toSet());
         Map<Long, String> names = names(level, ids);
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -116,9 +122,8 @@ public class ReportService {
         rows.sort((a, b) -> ((BigDecimal) b.get("cost")).compareTo((BigDecimal) a.get("cost")));
         result.put("rows", rows);
 
-        List<Map<String, Object>> trendRaw = statMapper.selectMaps(base(accountId, f, t, device, planId, unitId, ch)
-                .select("stat_date AS stat_date", "SUM(impressions) AS impressions", "SUM(clicks) AS clicks", "SUM(cost) AS cost")
-                .groupBy("stat_date").orderByAsc("stat_date"));
+        List<Map<String, Object>> trendRaw = aggregate(DailyStat.class, filter, List.of("statDate"), List.of("stat_date"),
+                DAILY_SUMS, true);
         Map<String, Map<String, Object>> byDate = new LinkedHashMap<>();
         for (Map<String, Object> r : trendRaw) {
             byDate.put(String.valueOf(r.get("stat_date")), r);
@@ -142,26 +147,80 @@ public class ReportService {
         return result;
     }
 
-    private QueryWrapper<DailyStat> base(Long accountId, LocalDate f, LocalDate t, Device device, Long planId, Long unitId, List<String> ch) {
-        return new QueryWrapper<DailyStat>()
-                .in(ch != null, "channel", ch)
-                .eq("account_id", accountId)
-                .ge("stat_date", f).le("stat_date", t)
-                .eq(device != null, "device", device == null ? null : device.name())
-                .eq(planId != null, "plan_id", planId)
-                .eq(unitId != null, "unit_id", unitId);
+    /** 日报聚合指标：结果别名 → 实体属性（SUM）。 */
+    private static final Map<String, String> DAILY_SUMS = orderedMap("impressions", "impressions", "clicks", "clicks", "cost", "cost");
+    private static final Map<String, String> MP_SUMS = orderedMap("impressions", "views", "clicks", "clicks");
+
+    private static Map<String, String> orderedMap(String... kv) {
+        Map<String, String> m = new LinkedHashMap<>();
+        for (int i = 0; i < kv.length; i += 2) {
+            m.put(kv[i], kv[i + 1]);
+        }
+        return m;
+    }
+
+    /** 报表公共筛选条件；unitId 只对问答日报生效。 */
+    private record StatFilter(Long accountId, LocalDate from, LocalDate to, Device device, Long planId, Long unitId,
+                              List<String> channels) {
+    }
+
+    /**
+     * 按 groupAttrs 分组求和（JPA Criteria，等价于 SELECT g..., SUM(x)... WHERE ... GROUP BY g...）。
+     *
+     * @param groupAliases 与 groupAttrs 一一对应的结果别名
+     * @param sums         结果别名 → 求和的实体属性
+     * @param orderByGroup true = 按第一个分组字段升序
+     */
+    private List<Map<String, Object>> aggregate(Class<?> entity, StatFilter filter, List<String> groupAttrs,
+                                                List<String> groupAliases, Map<String, String> sums, boolean orderByGroup) {
+        CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+        CriteriaQuery<Tuple> q = cb.createTupleQuery();
+        Root<?> root = q.from(entity);
+        List<Selection<?>> selections = new ArrayList<>();
+        List<Expression<?>> groups = new ArrayList<>();
+        for (int i = 0; i < groupAttrs.size(); i++) {
+            Path<Object> g = root.get(groupAttrs.get(i));
+            groups.add(g);
+            selections.add(g.alias(groupAliases.get(i)));
+        }
+        sums.forEach((alias, attr) -> selections.add(cb.sum(root.<Number>get(attr)).alias(alias)));
+        List<Predicate> ps = new ArrayList<>();
+        if (filter.channels() != null) {
+            ps.add(root.get("channel").in(filter.channels().stream().map(Channel::valueOf).collect(Collectors.toList())));
+        }
+        ps.add(cb.equal(root.get("accountId"), filter.accountId()));
+        ps.add(cb.greaterThanOrEqualTo(root.get("statDate"), filter.from()));
+        ps.add(cb.lessThanOrEqualTo(root.get("statDate"), filter.to()));
+        if (filter.device() != null) {
+            ps.add(cb.equal(root.get("device"), filter.device()));
+        }
+        if (filter.planId() != null) {
+            ps.add(cb.equal(root.get("planId"), filter.planId()));
+        }
+        if (filter.unitId() != null) {
+            ps.add(cb.equal(root.get("unitId"), filter.unitId()));
+        }
+        q.multiselect(selections).where(ps.toArray(new Predicate[0])).groupBy(groups);
+        if (orderByGroup) {
+            q.orderBy(cb.asc(groups.get(0)));
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Tuple tuple : entityManager.createQuery(q).getResultList()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            for (TupleElement<?> e : tuple.getElements()) {
+                row.put(e.getAlias(), tuple.get(e));
+            }
+            rows.add(row);
+        }
+        return rows;
     }
 
     private List<Map<String, Object>> middlePageRows(Long accountId, LocalDate f, LocalDate t, Device device, Long planId,
                                                      List<String> ch, boolean byRegion) {
-        QueryWrapper<MpDailyStat> w = mpBase(accountId, f, t, device, planId, ch);
-        if (byRegion) {
-            w.select("middle_page_id AS target_id", "region AS region", "SUM(views) AS impressions", "SUM(clicks) AS clicks")
-                    .groupBy("middle_page_id", "region");
-        } else {
-            w.select("middle_page_id AS target_id", "SUM(views) AS impressions", "SUM(clicks) AS clicks").groupBy("middle_page_id");
-        }
-        List<Map<String, Object>> raw = mpStatMapper.selectMaps(w);
+        StatFilter filter = new StatFilter(accountId, f, t, device, planId, null, ch);
+        List<Map<String, Object>> raw = aggregate(MpDailyStat.class, filter,
+                byRegion ? List.of("middlePageId", "region") : List.of("middlePageId"), List.of("target_id", "region"),
+                MP_SUMS, false);
         Set<Long> ids = raw.stream().map(r -> StatService.toLong(r.get("target_id"))).collect(Collectors.toSet());
         Map<Long, String> names = names(Level.MIDDLE_PAGE, ids);
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -178,9 +237,8 @@ public class ReportService {
     }
 
     private List<Map<String, Object>> mpTrend(Long accountId, LocalDate f, LocalDate t, Device device, Long planId, List<String> ch) {
-        List<Map<String, Object>> raw = mpStatMapper.selectMaps(mpBase(accountId, f, t, device, planId, ch)
-                .select("stat_date AS stat_date", "SUM(views) AS impressions", "SUM(clicks) AS clicks")
-                .groupBy("stat_date").orderByAsc("stat_date"));
+        List<Map<String, Object>> raw = aggregate(MpDailyStat.class, new StatFilter(accountId, f, t, device, planId, null, ch),
+                List.of("statDate"), List.of("stat_date"), MP_SUMS, true);
         Map<String, Map<String, Object>> byDate = raw.stream().collect(Collectors.toMap(r -> String.valueOf(r.get("stat_date")), Function.identity()));
         List<Map<String, Object>> trend = new ArrayList<>();
         for (LocalDate d = f; !d.isAfter(t); d = d.plusDays(1)) {
@@ -189,15 +247,6 @@ public class ReportService {
                     r == null ? 0 : StatService.toLong(r.get("clicks")), null));
         }
         return trend;
-    }
-
-    private QueryWrapper<MpDailyStat> mpBase(Long accountId, LocalDate f, LocalDate t, Device device, Long planId, List<String> ch) {
-        return new QueryWrapper<MpDailyStat>()
-                .in(ch != null, "channel", ch)
-                .eq("account_id", accountId)
-                .ge("stat_date", f).le("stat_date", t)
-                .eq(device != null, "device", device == null ? null : device.name())
-                .eq(planId != null, "plan_id", planId);
     }
 
     private Map<String, Object> metrics(Long id, String name, long imp, long clk, BigDecimal cost) {
@@ -221,10 +270,10 @@ public class ReportService {
             return Map.of();
         }
         return switch (level) {
-            case PLAN -> planMapper.selectBatchIds(ids).stream().collect(Collectors.toMap(Plan::getId, Plan::getName));
-            case UNIT -> unitMapper.selectBatchIds(ids).stream().collect(Collectors.toMap(Unit::getId, Unit::getName));
-            case QA -> qaMapper.selectBatchIds(ids).stream().collect(Collectors.toMap(QuestionAnswer::getId, QuestionAnswer::getQuestion));
-            case MIDDLE_PAGE -> middlePageMapper.selectBatchIds(ids).stream().collect(Collectors.toMap(MiddlePage::getId, MiddlePage::getName));
+            case PLAN -> planRepository.findAllById(ids).stream().collect(Collectors.toMap(Plan::getId, Plan::getName));
+            case UNIT -> unitRepository.findAllById(ids).stream().collect(Collectors.toMap(Unit::getId, Unit::getName));
+            case QA -> qaRepository.findAllById(ids).stream().collect(Collectors.toMap(QuestionAnswer::getId, QuestionAnswer::getQuestion));
+            case MIDDLE_PAGE -> middlePageRepository.findAllById(ids).stream().collect(Collectors.toMap(MiddlePage::getId, MiddlePage::getName));
             default -> ids.stream().collect(Collectors.toMap(i -> i, i -> "账户合计"));
         };
     }

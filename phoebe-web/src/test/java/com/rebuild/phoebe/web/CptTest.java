@@ -5,8 +5,8 @@ import com.rebuild.phoebe.domain.entity.CptOrder;
 import com.rebuild.phoebe.domain.entity.MiddlePage;
 import com.rebuild.phoebe.domain.enums.Channel;
 import com.rebuild.phoebe.domain.enums.Device;
-import com.rebuild.phoebe.domain.mapper.CptOrderMapper;
-import com.rebuild.phoebe.domain.mapper.MiddlePageMapper;
+import com.rebuild.phoebe.domain.repository.CptOrderRepository;
+import com.rebuild.phoebe.domain.repository.MiddlePageRepository;
 import com.rebuild.phoebe.domain.service.AccountService;
 import com.rebuild.phoebe.simulator.billing.BillingService;
 import com.rebuild.phoebe.simulator.cpt.CptService;
@@ -32,11 +32,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Transactional
 class CptTest extends TestSupport {
     @Autowired CptService cpt;
-    @Autowired CptOrderMapper orderMapper;
+    @Autowired CptOrderRepository orderRepository;
     @Autowired SearchSimulator search;
     @Autowired BillingService billing;
     @Autowired AccountService accountService;
-    @Autowired MiddlePageMapper middlePageMapper;
+    @Autowired MiddlePageRepository middlePageRepository;
 
     private final LocalDate today = LocalDate.now();
 
@@ -86,7 +86,7 @@ class CptTest extends TestSupport {
         asAdvertiser(2);
         accountService.deduct(2L, accountService.get(2L).getBalance().subtract(new BigDecimal("10")));
         assertThatThrownBy(() -> cpt.create(6L, "眼霜", today, today)).hasMessageContaining("余额不足");
-        assertThat(orderMapper.selectCount(null)).isZero();
+        assertThat(orderRepository.count()).isZero();
     }
 
     @Test
@@ -155,9 +155,9 @@ class CptTest extends TestSupport {
         assertThat(r.getItems().stream().filter(i -> "CPT".equals(i.getBillingType())).findFirst().orElseThrow().getQaId()).isEqualTo(1L);
 
         // 青禾停用中间页 → 其 CPT 不具备资格，落到下一个 CPT（悦颜“眼霜”）
-        MiddlePage mp = middlePageMapper.selectById(1L);
+        MiddlePage mp = middlePageRepository.findById(1L).orElseThrow();
         mp.setEnabled(false);
-        middlePageMapper.updateById(mp);
+        middlePageRepository.save(mp);
         SearchSimulator.SearchResult r2 = run();
         assertThat(r2.getCpt().get("keyword")).isEqualTo("眼霜");
         assertThat(r2.getExcluded()).anyMatch(e -> "CPT".equals(e.getMatchType()) && e.getReasons().get(0).contains("不具备展现资格"));

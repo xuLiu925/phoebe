@@ -1,7 +1,5 @@
 package com.rebuild.phoebe.domain.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rebuild.phoebe.common.BizException;
 import com.rebuild.phoebe.common.Evidence;
@@ -18,9 +16,9 @@ import com.rebuild.phoebe.domain.enums.AuditStatus;
 import com.rebuild.phoebe.domain.enums.AuditTargetType;
 import com.rebuild.phoebe.domain.enums.Device;
 import com.rebuild.phoebe.domain.enums.PcStyle;
-import com.rebuild.phoebe.domain.mapper.AccountMapper;
-import com.rebuild.phoebe.domain.mapper.MiddlePageMapper;
-import com.rebuild.phoebe.domain.mapper.MiddlePageVersionMapper;
+import com.rebuild.phoebe.domain.repository.AccountRepository;
+import com.rebuild.phoebe.domain.repository.MiddlePageRepository;
+import com.rebuild.phoebe.domain.repository.MiddlePageVersionRepository;
 import com.rebuild.phoebe.domain.middlepage.PageContent;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -50,9 +48,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class MiddlePageService implements AuditTargetHandler {
-    private final MiddlePageMapper pageMapper;
-    private final MiddlePageVersionMapper versionMapper;
-    private final AccountMapper accountMapper;
+    private final MiddlePageRepository pageRepository;
+    private final MiddlePageVersionRepository versionRepository;
+    private final AccountRepository accountRepository;
     private final PhoebeRules rules;
     private final Guard guard;
     private final ContentChecker checker;
@@ -62,23 +60,20 @@ public class MiddlePageService implements AuditTargetHandler {
 
     public List<MiddlePageView> listByPlan(Long planId) {
         guard.plan(planId);
-        return pageMapper.selectList(new LambdaQueryWrapper<MiddlePage>().eq(MiddlePage::getPlanId, planId).orderByAsc(MiddlePage::getId))
+        return pageRepository.findByPlanIdOrderByIdAsc(planId)
                 .stream().map(this::view).collect(Collectors.toList());
     }
 
     /** 账户级中间页列表（推广管理“中间页”层级 tab）。 */
     public List<MiddlePageView> listByAccount(Long accountId, Long planId) {
-        return pageMapper.selectList(new LambdaQueryWrapper<MiddlePage>()
-                        .eq(MiddlePage::getAccountId, accountId)
-                        .eq(planId != null, MiddlePage::getPlanId, planId)
-                        .orderByDesc(MiddlePage::getId))
+        return (planId == null ? pageRepository.findByAccountIdOrderByIdDesc(accountId)
+                        : pageRepository.findByAccountIdAndPlanIdOrderByIdDesc(accountId, planId))
                 .stream().map(this::view).collect(Collectors.toList());
     }
 
     /** 当前账户所有有效中间页（导入候选）。 */
     public List<MiddlePageView> listValidByAccount(Long accountId) {
-        return pageMapper.selectList(new LambdaQueryWrapper<MiddlePage>()
-                        .eq(MiddlePage::getAccountId, accountId).isNotNull(MiddlePage::getOnlineVersionId))
+        return pageRepository.findByAccountIdAndOnlineVersionIdIsNotNull(accountId)
                 .stream().map(this::view).collect(Collectors.toList());
     }
 
@@ -90,7 +85,7 @@ public class MiddlePageService implements AuditTargetHandler {
     @Evidence(level = EvidenceLevel.PUBLIC, source = "A,B", note = "一个计划下最多 2 套中间页")
     public MiddlePageView create(Long planId, String name) {
         Plan plan = guard.plan(planId);
-        long count = pageMapper.selectCount(new LambdaQueryWrapper<MiddlePage>().eq(MiddlePage::getPlanId, planId));
+        long count = pageRepository.countByPlanId(planId);
         if (count >= rules.getMaxMiddlePagesPerPlan()) {
             throw BizException.limit("每个计划最多创建 " + rules.getMaxMiddlePagesPerPlan() + " 套中间页");
         }
@@ -99,9 +94,9 @@ public class MiddlePageService implements AuditTargetHandler {
         page.setPlanId(planId);
         page.setName(name == null || name.isBlank() ? plan.getName() + "-中间页" + (count + 1) : name.trim());
         page.setEnabled(false);
-        pageMapper.insert(page);
+        page = pageRepository.save(page);
 
-        PageContent defaults = defaults(accountMapper.selectById(plan.getAccountId()));
+        PageContent defaults = defaults(accountRepository.findById(plan.getAccountId()).orElse(null));
         MiddlePageVersion v = new MiddlePageVersion();
         v.setPageId(page.getId());
         v.setVersionNo(1);
@@ -109,9 +104,9 @@ public class MiddlePageService implements AuditTargetHandler {
         v.setPcContent(defaults);
         v.setMobileContent(null);
         v.setAuditStatus(AuditStatus.DRAFT);
-        versionMapper.insert(v);
+        v = versionRepository.save(v);
         page.setLatestVersionId(v.getId());
-        pageMapper.updateById(page);
+        page = pageRepository.save(page);
         opLog.log(page.getAccountId(), "MIDDLE_PAGE", page.getId(), "CREATE", page.getName());
         return view(page);
     }
@@ -142,13 +137,13 @@ public class MiddlePageService implements AuditTargetHandler {
         if (req.getMobile() != null) {
             draft.setMobileContent(req.getMobile());
         }
-        versionMapper.updateById(draft);
+        versionRepository.save(draft);
         if (req.getName() != null && !req.getName().isBlank()) {
             page.setName(req.getName().trim());
-            pageMapper.updateById(page);
+            pageRepository.save(page);
         }
         opLog.log(page.getAccountId(), "MIDDLE_PAGE", id, "SAVE_DRAFT", "v" + draft.getVersionNo());
-        return view(pageMapper.selectById(id));
+        return view(pageRepository.findById(id).orElse(null));
     }
 
     /** 全部保存并提交：所有模块必须填写完整。 */
@@ -158,7 +153,7 @@ public class MiddlePageService implements AuditTargetHandler {
             saveDraft(id, req);
         }
         MiddlePage page = guard.middlePage(id);
-        MiddlePageVersion v = versionMapper.selectById(page.getLatestVersionId());
+        MiddlePageVersion v = versionRepository.findById(page.getLatestVersionId()).orElse(null);
         if (v.getAuditStatus() == AuditStatus.PENDING) {
             throw BizException.state("中间页正在审核中");
         }
@@ -172,9 +167,9 @@ public class MiddlePageService implements AuditTargetHandler {
         v.setAuditStatus(AuditStatus.PENDING);
         v.setRejectReason(null);
         v.setSubmittedAt(LocalDateTime.now());
-        versionMapper.updateById(v);
+        versionRepository.save(v);
 
-        Account account = accountMapper.selectById(page.getAccountId());
+        Account account = accountRepository.findById(page.getAccountId()).orElse(null);
         List<String> urls = new ArrayList<>();
         collectUrls(v.getPcContent(), urls);
         collectUrls(v.getMobileContent(), urls);
@@ -188,7 +183,7 @@ public class MiddlePageService implements AuditTargetHandler {
                 page.getName() + " v" + v.getVersionNo(), snap,
                 checker.domainWarnings(account == null ? null : account.getWebsite(), urls));
         opLog.log(page.getAccountId(), "MIDDLE_PAGE", id, "SUBMIT", "v" + v.getVersionNo());
-        return view(pageMapper.selectById(id));
+        return view(pageRepository.findById(id).orElse(null));
     }
 
     /** 编辑完成 PC 中间页后，一键导入生成无线中间页 [P:A,E]。 */
@@ -200,9 +195,9 @@ public class MiddlePageService implements AuditTargetHandler {
             throw BizException.state("请先填写 PC 中间页");
         }
         draft.setMobileContent(deepCopy(draft.getPcContent()));
-        versionMapper.updateById(draft);
+        versionRepository.save(draft);
         opLog.log(page.getAccountId(), "MIDDLE_PAGE", id, "COPY_PC_TO_MOBILE", null);
-        return view(pageMapper.selectById(id));
+        return view(pageRepository.findById(id).orElse(null));
     }
 
     /** 导入其他有效中间页内容，覆盖当前已填写内容 [P:A]。 */
@@ -213,14 +208,14 @@ public class MiddlePageService implements AuditTargetHandler {
         if (from.getOnlineVersionId() == null) {
             throw BizException.state("仅支持导入审核通过（有效）的中间页");
         }
-        MiddlePageVersion src = versionMapper.selectById(from.getOnlineVersionId());
+        MiddlePageVersion src = versionRepository.findById(from.getOnlineVersionId()).orElse(null);
         MiddlePageVersion draft = editableVersion(page);
         draft.setPcStyle(src.getPcStyle());
         draft.setPcContent(deepCopy(src.getPcContent()));
         draft.setMobileContent(deepCopy(src.getMobileContent()));
-        versionMapper.updateById(draft);
+        versionRepository.save(draft);
         opLog.log(page.getAccountId(), "MIDDLE_PAGE", id, "IMPORT", "from #" + fromId);
-        return view(pageMapper.selectById(id));
+        return view(pageRepository.findById(id).orElse(null));
     }
 
     @Transactional
@@ -230,19 +225,19 @@ public class MiddlePageService implements AuditTargetHandler {
         if (page.getOnlineVersionId() == null) {
             throw BizException.state("中间页必须审核通过（有效）后才能启用");
         }
-        List<MiddlePage> enabled = pageMapper.selectList(new LambdaQueryWrapper<MiddlePage>()
-                .eq(MiddlePage::getPlanId, page.getPlanId()).eq(MiddlePage::getEnabled, true).ne(MiddlePage::getId, id));
+        List<MiddlePage> enabled = pageRepository.findByPlanIdAndEnabledAndIdNot(page.getPlanId(), true, id);
         if (enabled.size() >= rules.getMaxEnabledMiddlePagesPerPlan()) {
             if (rules.getMaxEnabledMiddlePagesPerPlan() == 1) {
                 // 单启用规则下，启用新的一套自动停用其他
-                pageMapper.update(null, new LambdaUpdateWrapper<MiddlePage>()
-                        .set(MiddlePage::getEnabled, false).eq(MiddlePage::getPlanId, page.getPlanId()).ne(MiddlePage::getId, id));
+                List<MiddlePage> others = pageRepository.findByPlanIdAndIdNot(page.getPlanId(), id);
+                others.forEach(o -> o.setEnabled(false));
+                pageRepository.saveAll(others);
             } else {
                 throw BizException.limit("每个计划同时最多启用 " + rules.getMaxEnabledMiddlePagesPerPlan() + " 套中间页");
             }
         }
         page.setEnabled(true);
-        pageMapper.updateById(page);
+        page = pageRepository.save(page);
         opLog.log(page.getAccountId(), "MIDDLE_PAGE", id, "ENABLE", null);
         return view(page);
     }
@@ -251,7 +246,7 @@ public class MiddlePageService implements AuditTargetHandler {
     public MiddlePageView disable(Long id) {
         MiddlePage page = guard.middlePage(id);
         page.setEnabled(false);
-        pageMapper.updateById(page);
+        page = pageRepository.save(page);
         opLog.log(page.getAccountId(), "MIDDLE_PAGE", id, "DISABLE", null);
         return view(page);
     }
@@ -262,14 +257,13 @@ public class MiddlePageService implements AuditTargetHandler {
         if (Boolean.TRUE.equals(page.getEnabled())) {
             throw BizException.state("启用中的中间页不能删除，请先启用另一套或停用 [I]");
         }
-        pageMapper.deleteById(id);
+        pageRepository.delete(page);
         opLog.log(page.getAccountId(), "MIDDLE_PAGE", id, "DELETE", page.getName());
     }
 
     public List<MiddlePageVersion> versions(Long id) {
         guard.middlePage(id);
-        return versionMapper.selectList(new LambdaQueryWrapper<MiddlePageVersion>()
-                .eq(MiddlePageVersion::getPageId, id).orderByDesc(MiddlePageVersion::getVersionNo));
+        return versionRepository.findByPageIdOrderByVersionNoDesc(id);
     }
 
     /** 预览：which = online / latest。 */
@@ -280,7 +274,7 @@ public class MiddlePageService implements AuditTargetHandler {
 
     /** 不做归属校验的预览（模拟器中网民点击后访问中间页）。 */
     public Map<String, Object> publicPreview(Long id, Device device) {
-        MiddlePage page = pageMapper.selectById(id);
+        MiddlePage page = pageRepository.findById(id).orElse(null);
         if (page == null) {
             throw BizException.notFound("中间页");
         }
@@ -292,7 +286,7 @@ public class MiddlePageService implements AuditTargetHandler {
         if (vid == null) {
             throw BizException.state("该中间页还没有审核通过的版本");
         }
-        MiddlePageVersion v = versionMapper.selectById(vid);
+        MiddlePageVersion v = versionRepository.findById(vid).orElse(null);
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("pageId", page.getId());
         m.put("name", page.getName());
@@ -311,7 +305,7 @@ public class MiddlePageService implements AuditTargetHandler {
      * 已通过（即线上版）→ 复制出新草稿版本，线上版保持不变 [P:A]。
      */
     private MiddlePageVersion editableVersion(MiddlePage page) {
-        MiddlePageVersion latest = versionMapper.selectById(page.getLatestVersionId());
+        MiddlePageVersion latest = versionRepository.findById(page.getLatestVersionId()).orElse(null);
         switch (latest.getAuditStatus()) {
             case PENDING -> throw BizException.state("中间页审核中，暂不能修改 [I]");
             case REJECTED -> {
@@ -326,9 +320,9 @@ public class MiddlePageService implements AuditTargetHandler {
                 nv.setPcContent(deepCopy(latest.getPcContent()));
                 nv.setMobileContent(deepCopy(latest.getMobileContent()));
                 nv.setAuditStatus(AuditStatus.DRAFT);
-                versionMapper.insert(nv);
+                nv = versionRepository.save(nv);
                 page.setLatestVersionId(nv.getId());
-                pageMapper.updateById(page);
+                pageRepository.save(page);
                 return nv;
             }
             default -> {
@@ -344,9 +338,9 @@ public class MiddlePageService implements AuditTargetHandler {
     private MiddlePageView view(MiddlePage page) {
         MiddlePageView v = new MiddlePageView();
         v.setPage(page);
-        MiddlePageVersion latest = page.getLatestVersionId() == null ? null : versionMapper.selectById(page.getLatestVersionId());
+        MiddlePageVersion latest = page.getLatestVersionId() == null ? null : versionRepository.findById(page.getLatestVersionId()).orElse(null);
         MiddlePageVersion online = page.getOnlineVersionId() == null ? null
-                : Objects.equals(page.getOnlineVersionId(), page.getLatestVersionId()) ? latest : versionMapper.selectById(page.getOnlineVersionId());
+                : Objects.equals(page.getOnlineVersionId(), page.getLatestVersionId()) ? latest : versionRepository.findById(page.getOnlineVersionId()).orElse(null);
         v.setLatest(latest);
         v.setOnline(online);
         boolean hasOnline = online != null;
@@ -461,29 +455,29 @@ public class MiddlePageService implements AuditTargetHandler {
     /** 审核通过：该版本成为线上版本，自动替换旧版 [P:A]。 */
     @Override
     public void onApproved(AuditTask task) {
-        MiddlePageVersion v = versionMapper.selectById(task.getTargetId());
+        MiddlePageVersion v = versionRepository.findById(task.getTargetId()).orElse(null);
         if (v == null || v.getAuditStatus() != AuditStatus.PENDING) {
             return;
         }
         v.setAuditStatus(AuditStatus.APPROVED);
         v.setAuditedAt(LocalDateTime.now());
-        versionMapper.updateById(v);
-        MiddlePage page = pageMapper.selectById(v.getPageId());
+        versionRepository.save(v);
+        MiddlePage page = pageRepository.findById(v.getPageId()).orElse(null);
         if (page != null) {
             page.setOnlineVersionId(v.getId());
-            pageMapper.updateById(page);
+            pageRepository.save(page);
         }
     }
 
     @Override
     public void onRejected(AuditTask task, String reason) {
-        MiddlePageVersion v = versionMapper.selectById(task.getTargetId());
+        MiddlePageVersion v = versionRepository.findById(task.getTargetId()).orElse(null);
         if (v == null || v.getAuditStatus() != AuditStatus.PENDING) {
             return;
         }
         v.setAuditStatus(AuditStatus.REJECTED);
         v.setRejectReason(reason);
         v.setAuditedAt(LocalDateTime.now());
-        versionMapper.updateById(v);
+        versionRepository.save(v);
     }
 }

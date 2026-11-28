@@ -1,7 +1,6 @@
 package com.rebuild.phoebe.domain.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import jakarta.persistence.EntityManager;
 import com.rebuild.phoebe.common.BizException;
 import com.rebuild.phoebe.common.Evidence;
 import com.rebuild.phoebe.common.EvidenceLevel;
@@ -9,7 +8,7 @@ import com.rebuild.phoebe.domain.config.PhoebeRules;
 import com.rebuild.phoebe.domain.dto.AccountRequest;
 import com.rebuild.phoebe.domain.entity.Account;
 import com.rebuild.phoebe.domain.enums.AccountStatus;
-import com.rebuild.phoebe.domain.mapper.AccountMapper;
+import com.rebuild.phoebe.domain.repository.AccountRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,12 +20,13 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class AccountService {
-    private final AccountMapper mapper;
+    private final AccountRepository repository;
     private final PhoebeRules rules;
     private final OpLogService opLog;
+    private final EntityManager entityManager;
 
     public Account get(Long id) {
-        Account a = mapper.selectById(id);
+        Account a = repository.findById(id).orElse(null);
         if (a == null) {
             throw BizException.notFound("账户");
         }
@@ -34,7 +34,7 @@ public class AccountService {
     }
 
     public List<Account> list() {
-        return mapper.selectList(new LambdaQueryWrapper<Account>().orderByAsc(Account::getId));
+        return repository.findAllByOrderByIdAsc();
     }
 
     @Transactional
@@ -51,7 +51,7 @@ public class AccountService {
         a.setIndustry(req.getIndustry());
         a.setBalance(req.getInitialBalance() == null ? BigDecimal.ZERO : req.getInitialBalance());
         a.setStatus(AccountStatus.ACTIVE);
-        mapper.insert(a);
+        repository.save(a);
         opLog.log(a.getId(), "ACCOUNT", a.getId(), "CREATE", a);
         return a;
     }
@@ -62,9 +62,7 @@ public class AccountService {
             throw BizException.badRequest("充值金额必须大于0");
         }
         get(id);
-        mapper.update(null, new LambdaUpdateWrapper<Account>()
-                .eq(Account::getId, id)
-                .setSql("balance = balance + " + amount.toPlainString()));
+        addBalance(id, amount);
         opLog.log(id, "ACCOUNT", id, "RECHARGE", "模拟充值 " + amount);
         return get(id);
     }
@@ -75,9 +73,7 @@ public class AccountService {
         if (amount == null || amount.signum() <= 0) {
             return;
         }
-        mapper.update(null, new LambdaUpdateWrapper<Account>()
-                .eq(Account::getId, id)
-                .setSql("balance = balance + " + amount.toPlainString()));
+        addBalance(id, amount);
         opLog.log(id, "ACCOUNT", id, "REFUND", reason + " 退款 " + amount);
     }
 
@@ -89,9 +85,7 @@ public class AccountService {
             throw new BizException(com.rebuild.phoebe.common.ErrorCode.INSUFFICIENT_FUNDS,
                     "账户余额不足：需要 " + amount + " 元，当前余额 " + a.getBalance() + " 元");
         }
-        mapper.update(null, new LambdaUpdateWrapper<Account>()
-                .eq(Account::getId, id)
-                .setSql("balance = balance - " + amount.toPlainString()));
+        addBalance(id, amount.negate());
         opLog.log(id, "ACCOUNT", id, "CHARGE", reason + " 扣款 " + amount);
     }
 
@@ -101,10 +95,17 @@ public class AccountService {
         Account a = get(id);
         BigDecimal actual = a.getBalance().min(amount).max(BigDecimal.ZERO);
         if (actual.signum() > 0) {
-            mapper.update(null, new LambdaUpdateWrapper<Account>()
-                    .eq(Account::getId, id)
-                    .setSql("balance = balance - " + actual.toPlainString()));
+            addBalance(id, actual.negate());
         }
         return actual;
+    }
+
+    /**
+     * 余额原子增减（UPDATE ... SET balance = balance + ?），随后刷新当前持久化上下文中的账户实体，
+     * 保证同一事务内再读到的是最新余额。
+     */
+    private void addBalance(Long id, BigDecimal delta) {
+        repository.addBalance(id, delta);
+        repository.findById(id).ifPresent(entityManager::refresh);
     }
 }

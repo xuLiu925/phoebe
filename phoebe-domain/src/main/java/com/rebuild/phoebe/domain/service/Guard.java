@@ -9,13 +9,13 @@ import com.rebuild.phoebe.domain.entity.MiddlePage;
 import com.rebuild.phoebe.domain.entity.Plan;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.entity.Unit;
-import com.rebuild.phoebe.domain.mapper.CreativeMapper;
-import com.rebuild.phoebe.domain.mapper.EnterpriseKnowledgeMapper;
-import com.rebuild.phoebe.domain.mapper.ImageAssetMapper;
-import com.rebuild.phoebe.domain.mapper.MiddlePageMapper;
-import com.rebuild.phoebe.domain.mapper.PlanMapper;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
-import com.rebuild.phoebe.domain.mapper.UnitMapper;
+import com.rebuild.phoebe.domain.repository.CreativeRepository;
+import com.rebuild.phoebe.domain.repository.EnterpriseKnowledgeRepository;
+import com.rebuild.phoebe.domain.repository.ImageAssetRepository;
+import com.rebuild.phoebe.domain.repository.MiddlePageRepository;
+import com.rebuild.phoebe.domain.repository.PlanRepository;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
+import com.rebuild.phoebe.domain.repository.UnitRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -27,13 +27,13 @@ import java.util.Objects;
 @Component
 @RequiredArgsConstructor
 public class Guard {
-    private final PlanMapper planMapper;
-    private final UnitMapper unitMapper;
-    private final QuestionAnswerMapper qaMapper;
-    private final CreativeMapper creativeMapper;
-    private final MiddlePageMapper middlePageMapper;
-    private final EnterpriseKnowledgeMapper knowledgeMapper;
-    private final ImageAssetMapper imageMapper;
+    private final PlanRepository planRepository;
+    private final UnitRepository unitRepository;
+    private final QuestionAnswerRepository qaRepository;
+    private final CreativeRepository creativeRepository;
+    private final MiddlePageRepository middlePageRepository;
+    private final EnterpriseKnowledgeRepository knowledgeRepository;
+    private final ImageAssetRepository imageRepository;
 
     public void check(Long ownerAccountId) {
         UserContext.CurrentUser u = UserContext.get();
@@ -49,7 +49,7 @@ public class Guard {
     }
 
     public Plan plan(Long id) {
-        Plan p = planMapper.selectById(id);
+        Plan p = planRepository.findById(id).orElse(null);
         if (p == null) {
             throw BizException.notFound("计划");
         }
@@ -58,7 +58,7 @@ public class Guard {
     }
 
     public Unit unit(Long id) {
-        Unit u = unitMapper.selectById(id);
+        Unit u = unitRepository.findById(id).orElse(null);
         if (u == null) {
             throw BizException.notFound("单元");
         }
@@ -67,7 +67,7 @@ public class Guard {
     }
 
     public QuestionAnswer qa(Long id) {
-        QuestionAnswer q = qaMapper.selectById(id);
+        QuestionAnswer q = qaRepository.findById(id).orElse(null);
         if (q == null) {
             throw BizException.notFound("问答");
         }
@@ -76,7 +76,7 @@ public class Guard {
     }
 
     public Creative creative(Long id) {
-        Creative c = creativeMapper.selectById(id);
+        Creative c = creativeRepository.findById(id).orElse(null);
         if (c == null) {
             throw BizException.notFound("创意");
         }
@@ -85,7 +85,7 @@ public class Guard {
     }
 
     public MiddlePage middlePage(Long id) {
-        MiddlePage m = middlePageMapper.selectById(id);
+        MiddlePage m = middlePageRepository.findById(id).orElse(null);
         if (m == null) {
             throw BizException.notFound("中间页");
         }
@@ -94,7 +94,7 @@ public class Guard {
     }
 
     public EnterpriseKnowledge knowledge(Long id) {
-        EnterpriseKnowledge k = knowledgeMapper.selectById(id);
+        EnterpriseKnowledge k = knowledgeRepository.findById(id).orElse(null);
         if (k == null) {
             throw BizException.notFound("企业知识");
         }
@@ -103,7 +103,7 @@ public class Guard {
     }
 
     public ImageAsset image(Long id) {
-        ImageAsset i = imageMapper.selectById(id);
+        ImageAsset i = imageRepository.findById(id).orElse(null);
         if (i == null) {
             throw BizException.notFound("图片");
         }

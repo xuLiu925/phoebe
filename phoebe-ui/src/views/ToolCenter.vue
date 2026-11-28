@@ -22,6 +22,7 @@ const tools = [
   { name: '历史操作记录', desc: '查看账户的操作记录，默认最近一周，可下载', icon: 'Clock', btn: '查看', to: '/tools/oplog' },
   { name: '出价助手', desc: '提供出价建议，提升展现率', icon: 'Coin', btn: '使用', to: '/tools/bid' },
   { name: '智能引导', desc: '引导智能创建计划-单元-问答等物料，快速搭建账户', icon: 'Promotion', btn: '查看', to: '/tools/wizard' },
+  { name: '可售卖词查询', desc: '批量查询 CPT 词的可售时段：CPT 排期、品专华表冲突、黑名单、短词', icon: 'Calendar', btn: '使用', to: '/tools/cpt-sales' },
   { name: '业务规则', desc: '当前生效的数量上限、字数限制等可配置规则（重建版）', icon: 'Document', btn: '查看', to: '/tools/rules' },
   { name: '投放模拟', desc: '模拟检索、二价竞拍、点击计费全过程（重建版）', icon: 'Search', btn: '使用', to: '/simulator' }
 ]

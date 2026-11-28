@@ -1,12 +1,11 @@
 package com.rebuild.phoebe.domain.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.rebuild.phoebe.common.BizException;
 import com.rebuild.phoebe.common.UserContext;
 import com.rebuild.phoebe.domain.entity.EnterpriseKnowledge;
 import com.rebuild.phoebe.domain.entity.ImageAsset;
-import com.rebuild.phoebe.domain.mapper.EnterpriseKnowledgeMapper;
-import com.rebuild.phoebe.domain.mapper.ImageAssetMapper;
+import com.rebuild.phoebe.domain.repository.EnterpriseKnowledgeRepository;
+import com.rebuild.phoebe.domain.repository.ImageAssetRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -20,14 +19,13 @@ public class AssetService {
     /** 4 种裁剪尺寸 [P:A 存在]，具体比例 [U]。 */
     public static final Set<String> CROP_RATIOS = Set.of("1:1", "4:3", "16:9", "3:1");
 
-    private final EnterpriseKnowledgeMapper knowledgeMapper;
-    private final ImageAssetMapper imageMapper;
+    private final EnterpriseKnowledgeRepository knowledgeRepository;
+    private final ImageAssetRepository imageRepository;
     private final Guard guard;
     private final OpLogService opLog;
 
     public List<EnterpriseKnowledge> knowledge() {
-        return knowledgeMapper.selectList(new LambdaQueryWrapper<EnterpriseKnowledge>()
-                .eq(EnterpriseKnowledge::getAccountId, UserContext.requireAccountId()).orderByDesc(EnterpriseKnowledge::getId));
+        return knowledgeRepository.findByAccountIdOrderByIdDesc(UserContext.requireAccountId());
     }
 
     public EnterpriseKnowledge saveKnowledge(Long id, String title, String content) {
@@ -43,24 +41,19 @@ public class AssetService {
         }
         k.setTitle(title.trim());
         k.setContent(content.trim());
-        if (id == null) {
-            knowledgeMapper.insert(k);
-        } else {
-            knowledgeMapper.updateById(k);
-        }
+        k = knowledgeRepository.save(k);
         opLog.log(k.getAccountId(), "KNOWLEDGE", k.getId(), id == null ? "CREATE" : "UPDATE", title);
         return k;
     }
 
     public void deleteKnowledge(Long id) {
         EnterpriseKnowledge k = guard.knowledge(id);
-        knowledgeMapper.deleteById(id);
+        knowledgeRepository.delete(k);
         opLog.log(k.getAccountId(), "KNOWLEDGE", id, "DELETE", k.getTitle());
     }
 
     public List<ImageAsset> images() {
-        return imageMapper.selectList(new LambdaQueryWrapper<ImageAsset>()
-                .eq(ImageAsset::getAccountId, UserContext.requireAccountId()).orderByDesc(ImageAsset::getId));
+        return imageRepository.findByAccountIdOrderByIdDesc(UserContext.requireAccountId());
     }
 
     public ImageAsset addImage(String name, String url, Integer width, Integer height, String source, String cropRatio) {
@@ -75,14 +68,14 @@ public class AssetService {
         img.setHeight(height);
         img.setSource(source == null ? "UPLOAD" : source);
         img.setCropRatio(cropRatio);
-        imageMapper.insert(img);
+        img = imageRepository.save(img);
         opLog.log(img.getAccountId(), "IMAGE", img.getId(), "CREATE", name);
         return img;
     }
 
     public void deleteImage(Long id) {
         ImageAsset img = guard.image(id);
-        imageMapper.deleteById(id);
+        imageRepository.delete(img);
         opLog.log(img.getAccountId(), "IMAGE", id, "DELETE", img.getName());
     }
 }

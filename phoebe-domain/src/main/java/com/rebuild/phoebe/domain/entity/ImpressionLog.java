@@ -1,10 +1,17 @@
 package com.rebuild.phoebe.domain.entity;
 
-import com.baomidou.mybatisplus.annotation.FieldFill;
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableField;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Table;
+import org.hibernate.annotations.DynamicInsert;
+import org.hibernate.annotations.DynamicUpdate;
+import jakarta.persistence.Id;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.EntityListeners;
+import com.rebuild.phoebe.domain.entity.support.EntityAuditListener;
 import com.rebuild.phoebe.domain.enums.Channel;
 import com.rebuild.phoebe.domain.enums.Device;
 import java.math.BigDecimal;
@@ -13,14 +20,21 @@ import lombok.Data;
 
 /** 模拟展现日志。 */
 @Data
-@TableName("pb_impression_log")
-public class ImpressionLog {
-    @TableId(type = IdType.AUTO)
+@Entity
+@Table(name = "pb_impression_log")
+@DynamicInsert
+@DynamicUpdate
+@EntityListeners(EntityAuditListener.class)
+public class ImpressionLog implements EntityAuditListener.CreatedAtAware {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     private String requestId;
     private String query;
+    @Enumerated(EnumType.STRING)
     private Channel channel;
     private String pageType;
+    @Enumerated(EnumType.STRING)
     private Device device;
     private String region;
     private Long accountId;
@@ -37,6 +51,6 @@ public class ImpressionLog {
     private String billingType;
     private Long cptOrderId;
     private Boolean clicked;
-    @TableField(fill = FieldFill.INSERT)
+    @Column(updatable = false)
     private LocalDateTime createdAt;
 }

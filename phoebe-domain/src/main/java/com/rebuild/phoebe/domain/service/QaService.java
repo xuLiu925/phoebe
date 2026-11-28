@@ -1,6 +1,9 @@
 package com.rebuild.phoebe.domain.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.domain.Sort;
+import java.util.ArrayList;
 import com.rebuild.phoebe.common.BizException;
 import com.rebuild.phoebe.common.Evidence;
 import com.rebuild.phoebe.common.EvidenceLevel;
@@ -14,7 +17,10 @@ import com.rebuild.phoebe.domain.enums.AuditStatus;
 import com.rebuild.phoebe.domain.enums.AuditTargetType;
 import com.rebuild.phoebe.domain.enums.QaSource;
 import com.rebuild.phoebe.domain.enums.RunStatus;
-import com.rebuild.phoebe.domain.mapper.QuestionAnswerMapper;
+import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
+import com.rebuild.phoebe.domain.validate.QaCheckService;
+import com.rebuild.phoebe.domain.validate.dto.CheckResult;
+import com.rebuild.phoebe.domain.validate.dto.QaBizObject;
 import lombok.RequiredArgsConstructor;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.Row;
@@ -22,18 +28,18 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import com.rebuild.phoebe.domain.event.UpdateQaQualityEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 
 /**
  * 问答：创建、编辑、启停、删除、Excel 批量上传、审核回写。
@@ -42,31 +48,51 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class QaService implements AuditTargetHandler {
-    private final QuestionAnswerMapper mapper;
+    private final QuestionAnswerRepository repository;
     private final PhoebeRules rules;
     private final Guard guard;
-    private final ContentChecker checker;
+    private final QaCheckService qaCheckService;
     private final AuditService auditService;
     private final OpLogService opLog;
+    private final ApplicationEventPublisher eventPublisher;
 
     public List<QuestionAnswer> list(Long unitId, AuditStatus auditStatus, String keyword) {
         guard.unit(unitId);
-        return mapper.selectList(new LambdaQueryWrapper<QuestionAnswer>()
-                .eq(QuestionAnswer::getUnitId, unitId)
-                .eq(auditStatus != null, QuestionAnswer::getAuditStatus, auditStatus)
-                .like(keyword != null && !keyword.isBlank(), QuestionAnswer::getQuestion, keyword)
-                .orderByDesc(QuestionAnswer::getId));
+        Specification<QuestionAnswer> spec = (root, q, cb) -> {
+            List<Predicate> ps = new ArrayList<>();
+            ps.add(cb.equal(root.get("unitId"), unitId));
+            if (auditStatus != null) {
+                ps.add(cb.equal(root.get("auditStatus"), auditStatus));
+            }
+            if (keyword != null && !keyword.isBlank()) {
+                ps.add(cb.like(root.get("question"), "%" + keyword + "%"));
+            }
+            return cb.and(ps.toArray(new Predicate[0]));
+        };
+        return repository.findAll(spec, Sort.by(Sort.Direction.DESC, "id"));
     }
 
     /** 账户级问答列表（推广管理“知识问答”层级 tab），可按计划/单元过滤。 */
     public List<QuestionAnswer> listByAccount(Long accountId, Long planId, Long unitId, AuditStatus auditStatus, String keyword) {
-        return mapper.selectList(new LambdaQueryWrapper<QuestionAnswer>()
-                .eq(QuestionAnswer::getAccountId, accountId)
-                .eq(planId != null, QuestionAnswer::getPlanId, planId)
-                .eq(unitId != null, QuestionAnswer::getUnitId, unitId)
-                .eq(auditStatus != null, QuestionAnswer::getAuditStatus, auditStatus)
-                .and(keyword != null && !keyword.isBlank(), w -> w.like(QuestionAnswer::getQuestion, keyword).or().like(QuestionAnswer::getAnswer, keyword))
-                .orderByDesc(QuestionAnswer::getId));
+        Specification<QuestionAnswer> spec = (root, q, cb) -> {
+            List<Predicate> ps = new ArrayList<>();
+            ps.add(cb.equal(root.get("accountId"), accountId));
+            if (planId != null) {
+                ps.add(cb.equal(root.get("planId"), planId));
+            }
+            if (unitId != null) {
+                ps.add(cb.equal(root.get("unitId"), unitId));
+            }
+            if (auditStatus != null) {
+                ps.add(cb.equal(root.get("auditStatus"), auditStatus));
+            }
+            if (keyword != null && !keyword.isBlank()) {
+                String like = "%" + keyword + "%";
+                ps.add(cb.or(cb.like(root.get("question"), like), cb.like(root.get("answer"), like)));
+            }
+            return cb.and(ps.toArray(new Predicate[0]));
+        };
+        return repository.findAll(spec, Sort.by(Sort.Direction.DESC, "id"));
     }
 
     public QuestionAnswer get(Long id) {
@@ -81,63 +107,79 @@ public class QaService implements AuditTargetHandler {
 
     @Evidence(level = EvidenceLevel.PUBLIC, source = "B", note = "每个单元下最多有100条问答")
     private QuestionAnswer doCreate(Unit unit, QaRequest req) {
-        long count = mapper.selectCount(new LambdaQueryWrapper<QuestionAnswer>().eq(QuestionAnswer::getUnitId, unit.getId()));
-        if (count >= rules.getMaxQasPerUnit()) {
-            throw BizException.limit("每个单元最多 " + rules.getMaxQasPerUnit() + " 条问答");
-        }
-        String question = req.getQuestion().trim();
-        validate(question, req.getAnswer());
-        ensureUniqueQuestion(unit.getId(), question, null);
-        UnitService.checkBid(req.getBid(), rules);
+        QaBizObject biz = qaCheckService.checkOrThrow(toBiz(unit, null, req));
+        return insert(biz);
+    }
 
+    private QaBizObject toBiz(Unit unit, QuestionAnswer old, QaRequest req) {
+        QaBizObject biz = new QaBizObject();
+        biz.setId(old == null ? null : old.getId());
+        biz.setAccountId(unit.getAccountId());
+        biz.setPlanId(unit.getPlanId());
+        biz.setUnitId(unit.getId());
+        biz.setQuestion(req.getQuestion());
+        biz.setAnswer(req.getAnswer());
+        biz.setBid(req.getBid());
+        biz.setSource(old != null ? old.getSource() : (req.getSource() == null ? QaSource.MANUAL : req.getSource()));
+        biz.setOldQuestion(old == null ? null : old.getQuestion());
+        return biz;
+    }
+
+    private QuestionAnswer insert(QaBizObject biz) {
         QuestionAnswer qa = new QuestionAnswer();
-        qa.setAccountId(unit.getAccountId());
-        qa.setPlanId(unit.getPlanId());
-        qa.setUnitId(unit.getId());
-        qa.setQuestion(question);
-        qa.setAnswer(req.getAnswer().trim());
-        qa.setBid(req.getBid());
-        qa.setSource(req.getSource() == null ? QaSource.MANUAL : req.getSource());
+        qa.setAccountId(biz.getAccountId());
+        qa.setPlanId(biz.getPlanId());
+        qa.setUnitId(biz.getUnitId());
+        qa.setQuestion(biz.getQuestion());
+        qa.setAnswer(biz.getAnswer());
+        qa.setBid(biz.getBid());
+        qa.setSource(biz.getSource());
         qa.setAuditStatus(AuditStatus.PENDING);
         qa.setStatus(RunStatus.ACTIVE);
         qa.setAuditVersion(1);
-        mapper.insert(qa);
+        qa = repository.save(qa);
         submitAudit(qa);
-        opLog.log(qa.getAccountId(), "QA", qa.getId(), "CREATE", question);
-        return mapper.selectById(qa.getId());
+        opLog.log(qa.getAccountId(), "QA", qa.getId(), "CREATE", qa.getQuestion());
+        return repository.findById(qa.getId()).orElse(null);
     }
 
     @Transactional
     public QuestionAnswer update(Long id, QaRequest req) {
         QuestionAnswer qa = guard.qa(id);
-        String question = req.getQuestion().trim();
-        String answer = req.getAnswer().trim();
-        UnitService.checkBid(req.getBid(), rules);
-        boolean contentChanged = !Objects.equals(question, qa.getQuestion()) || !Objects.equals(answer, qa.getAnswer());
+        Unit unit = guard.unit(qa.getUnitId());
+        QaBizObject biz = toBiz(unit, qa, req);
+        boolean contentChanged = !Objects.equals(req.getQuestion(), qa.getQuestion()) || !Objects.equals(req.getAnswer(), qa.getAnswer());
+        if (!contentChanged) {
+            // 只改出价：不重新校验文本，只校验出价
+            biz.setQuestion(null);
+            biz.setAnswer(null);
+        }
+        biz = qaCheckService.checkOrThrow(biz);
+        if (contentChanged) {
+            contentChanged = !Objects.equals(biz.getQuestion(), qa.getQuestion()) || !Objects.equals(biz.getAnswer(), qa.getAnswer());
+        }
         qa.setBid(req.getBid());
         if (contentChanged) {
-            validate(question, answer);
-            ensureUniqueQuestion(qa.getUnitId(), question, id);
-            qa.setQuestion(question);
-            qa.setAnswer(answer);
+            qa.setQuestion(biz.getQuestion());
+            qa.setAnswer(biz.getAnswer());
             qa.setAuditVersion(qa.getAuditVersion() + 1);
             // [U] 原产品修改已通过问答后旧版是否继续展现未知；此处下线待审
             qa.setAuditStatus(AuditStatus.PENDING);
             qa.setRejectReason(null);
         }
-        mapper.updateById(qa);
+        qa = repository.save(qa);
         if (contentChanged) {
             submitAudit(qa);
         }
         opLog.log(qa.getAccountId(), "QA", id, contentChanged ? "UPDATE_CONTENT" : "UPDATE_BID", req);
-        return mapper.selectById(id);
+        return repository.findById(id).orElse(null);
     }
 
     @Transactional
     public QuestionAnswer setStatus(Long id, RunStatus status) {
         QuestionAnswer qa = guard.qa(id);
         qa.setStatus(status);
-        mapper.updateById(qa);
+        qa = repository.save(qa);
         opLog.log(qa.getAccountId(), "QA", id, status == RunStatus.ACTIVE ? "ENABLE" : "PAUSE", null);
         return qa;
     }
@@ -145,22 +187,8 @@ public class QaService implements AuditTargetHandler {
     @Transactional
     public void delete(Long id) {
         QuestionAnswer qa = guard.qa(id);
-        mapper.deleteById(id);
+        repository.delete(qa);
         opLog.log(qa.getAccountId(), "QA", id, "DELETE", qa.getQuestion());
-    }
-
-    private void validate(String question, String answer) {
-        checker.checkQuestion(question);
-        checker.checkAnswer(answer);
-    }
-
-    private void ensureUniqueQuestion(Long unitId, String question, Long excludeId) {
-        long dup = mapper.selectCount(new LambdaQueryWrapper<QuestionAnswer>()
-                .eq(QuestionAnswer::getUnitId, unitId).eq(QuestionAnswer::getQuestion, question)
-                .ne(excludeId != null, QuestionAnswer::getId, excludeId));
-        if (dup > 0) {
-            throw BizException.badRequest("该单元下已存在相同问题");
-        }
     }
 
     private void submitAudit(QuestionAnswer qa) {
@@ -183,7 +211,7 @@ public class QaService implements AuditTargetHandler {
         DataFormatter fmt = new DataFormatter();
         try (Workbook wb = WorkbookFactory.create(in)) {
             Sheet sheet = wb.getSheetAt(0);
-            Set<String> seen = new HashSet<>();
+            Map<Long, QaBizObject> bizObjects = new LinkedHashMap<>();
             int dataRows = 0;
             for (Row row : sheet) {
                 String q = fmt.formatCellValue(row.getCell(0)).trim();
@@ -199,23 +227,25 @@ public class QaService implements AuditTargetHandler {
                     result.setIgnored(result.getIgnored() + 1);
                     continue;
                 }
-                int rowNo = row.getRowNum() + 1;
-                if (!seen.add(q)) {
-                    result.getErrors().add(new ExcelImportResult.RowError(rowNo, q, "文件内问题重复"));
-                    continue;
-                }
-                try {
-                    QaRequest req = new QaRequest();
-                    req.setQuestion(q);
-                    req.setAnswer(a);
-                    req.setSource(QaSource.EXCEL);
-                    doCreate(unit, req);
-                    result.setSuccess(result.getSuccess() + 1);
-                } catch (BizException e) {
-                    result.getErrors().add(new ExcelImportResult.RowError(rowNo, q, e.getMessage()));
-                }
+                QaRequest req = new QaRequest();
+                req.setQuestion(q);
+                req.setAnswer(a);
+                req.setSource(QaSource.EXCEL);
+                bizObjects.put((long) row.getRowNum() + 1, toBiz(unit, null, req));
             }
             result.setTotalRows(dataRows);
+            // 整批走过滤链：数量、重复按整批判断（与原项目批量校验一致）
+            Map<Long, CheckResult<QaBizObject>> checked = qaCheckService.check(unit.getAccountId(), bizObjects);
+            for (Map.Entry<Long, CheckResult<QaBizObject>> e : checked.entrySet()) {
+                CheckResult<QaBizObject> r = e.getValue();
+                if (r.isPassed()) {
+                    insert(r.getData());
+                    result.setSuccess(result.getSuccess() + 1);
+                } else {
+                    result.getErrors().add(new ExcelImportResult.RowError(e.getKey().intValue(),
+                            bizObjects.get(e.getKey()).getQuestion(), r.getError().getMsg()));
+                }
+            }
         } catch (IOException | RuntimeException e) {
             if (e instanceof BizException be) {
                 throw be;
@@ -255,21 +285,23 @@ public class QaService implements AuditTargetHandler {
 
     @Override
     public void onApproved(AuditTask task) {
-        QuestionAnswer qa = mapper.selectById(task.getTargetId());
+        QuestionAnswer qa = repository.findById(task.getTargetId()).orElse(null);
         if (qa != null && Objects.equals(qa.getAuditVersion(), task.getTargetVersion())) {
             qa.setAuditStatus(AuditStatus.APPROVED);
             qa.setRejectReason(null);
-            mapper.updateById(qa);
+            repository.save(qa);
+            // 审核通过后异步计算质量分（事务提交后执行）
+            eventPublisher.publishEvent(UpdateQaQualityEvent.builder().qaIds(List.of(qa.getId())).build());
         }
     }
 
     @Override
     public void onRejected(AuditTask task, String reason) {
-        QuestionAnswer qa = mapper.selectById(task.getTargetId());
+        QuestionAnswer qa = repository.findById(task.getTargetId()).orElse(null);
         if (qa != null && Objects.equals(qa.getAuditVersion(), task.getTargetVersion())) {
             qa.setAuditStatus(AuditStatus.REJECTED);
             qa.setRejectReason(reason);
-            mapper.updateById(qa);
+            repository.save(qa);
         }
     }
 }

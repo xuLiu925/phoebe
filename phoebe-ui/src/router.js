@@ -27,12 +27,14 @@ const routes = [
       { path: 'tools/oplog', component: () => import('./views/OpLog.vue'), meta: { ...acc, nav: 'tools' } },
       { path: 'tools/bid', component: () => import('./views/BidAssistant.vue'), meta: { ...acc, nav: 'tools' } },
       { path: 'tools/wizard', component: () => import('./views/Wizard.vue'), meta: { ...acc, nav: 'tools' } },
+      { path: 'tools/cpt-sales', component: () => import('./views/CptSalesTool.vue'), meta: { ...acc, nav: 'tools' } },
       { path: 'tools/rules', component: () => import('./views/Rules.vue'), meta: { nav: 'tools' } },
       { path: 'reports', component: () => import('./views/Reports.vue'), meta: { ...acc, nav: 'reports' } },
       { path: 'assets', component: () => import('./views/Assets.vue'), meta: { ...acc, nav: 'assets' } },
       { path: 'simulator', component: () => import('./views/Simulator.vue'), meta: { nav: 'simulator' } },
       { path: 'audit', component: () => import('./views/Audit.vue'), meta: { roles: ['AUDITOR', 'ADMIN'], nav: 'audit' } },
       { path: 'admin', component: () => import('./views/Admin.vue'), meta: { roles: ['ADMIN'], nav: 'admin' } },
+      { path: 'admin/ops', component: () => import('./views/AdminOps.vue'), meta: { roles: ['ADMIN'], nav: 'admin' } },
       { path: 'about', component: () => import('./views/About.vue'), meta: { nav: 'about' } }
     ]
   },

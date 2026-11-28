@@ -22,7 +22,7 @@
 
 ## 快速开始
 
-需要 JDK 17+、Maven 3.9+；只有修改前端时才需要 Node 18+。
+需要 JDK 17+、Maven 3.9+；只有修改前端时才需要 Node 18+。技术栈对齐原项目升级后的版本：Java 17、Spring Boot 3.2、Spring Cloud 2023.0、Undertow，持久层为 Spring Data JPA / Hibernate 6（见 docs/03 B 节）。
 
 ```powershell
 mvn -q install -DskipTests
@@ -49,7 +49,7 @@ Swagger：http://localhost:8080/swagger-ui.html
 ```
 phoebe-rebuild/
 ├── phoebe-common/      Result、异常、@Evidence 证据等级注解、文本规则（汉字计2字符、连续标点）
-├── phoebe-domain/      实体、Mapper、业务服务（账户/计划/单元/问答/创意/中间页/审核/报表/资源）、PhoebeRules 规则配置
+├── phoebe-domain/      JPA 实体与 Spring Data 仓储、业务服务（账户/计划/单元/问答/创意/中间页/审核/报表/资源）、PhoebeRules 规则配置
 ├── phoebe-simulator/   模拟投放：问答知识库推荐、触发词匹配、GSP 竞价、CPC 计费、出价助手、智能引导
 ├── phoebe-web/         Spring Boot 启动模块：REST 控制器、JWT 安全、SQL 脚本、测试；static/ 为前端构建产物
 ├── phoebe-ui/          Vue 3 + Element Plus 管理后台源码
@@ -75,4 +75,17 @@ phoebe-rebuild/
 mvn test
 ```
 
-共 34 个测试：CPT 包词（询价、预付、独占、退款、优先级与 CPC 顺延、点击不扣费）、文本规则、问答校验/审核/Excel 上限、中间页全生命周期（数量上限、版本切换、单启用）、GSP 计费、移动出价比例、预算耗尽、中间页缺失、投放时段与 IP 排除、报表流量类型与分地域、预算达限记录、接口权限与代登录。
+共 50 个测试。新增：问答过滤链（繁转简、感叹号、相邻标点、HTML、移动出价、批量数量/重复）、CPT 华表校验（账户/关键词黑名单、短词白名单、品专华表冲突、部分冲突忽略后拆单）、可售卖词查询、定时任务（华表冲突巡检发邮件、质量分兜底、失败告警）。原有：CPT 包词（询价、预付、独占、退款、优先级与 CPC 顺延、点击不扣费）、文本规则、问答校验/审核/Excel 上限、中间页全生命周期（数量上限、版本切换、单启用）、GSP 计费、移动出价比例、预算耗尽、中间页缺失、投放时段与 IP 排除、报表流量类型与分地域、预算达限记录、接口权限与代登录。
+
+## 定时任务
+
+同一个 jar 以 task 模式运行一个任务后退出（对齐原项目的 crontab 部署方式），详见 [docs/启动指南.md](docs/启动指南.md#定时任务task-模式)：
+
+```powershell
+java -jar phoebe-web/target/phoebe.jar --spring.profiles.active=mysql,task task checkHuabiaoBlacklistForCptOrdersTask
+```
+
+| 任务 | 作用 |
+|---|---|
+| `checkHuabiaoBlacklistForCptOrdersTask` | CPT 包词华表投放冲突巡检：账户黑名单 / 关键词黑名单 / 品专华表冲突，结果发邮件 |
+| `updateQaQualityTask` | 兜底补算问答质量分 |

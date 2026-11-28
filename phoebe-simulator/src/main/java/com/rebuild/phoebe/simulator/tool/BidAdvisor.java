@@ -4,8 +4,8 @@ import com.rebuild.phoebe.domain.entity.Plan;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.entity.Unit;
 import com.rebuild.phoebe.domain.enums.Device;
-import com.rebuild.phoebe.domain.mapper.PlanMapper;
-import com.rebuild.phoebe.domain.mapper.UnitMapper;
+import com.rebuild.phoebe.domain.repository.PlanRepository;
+import com.rebuild.phoebe.domain.repository.UnitRepository;
 import com.rebuild.phoebe.domain.service.Guard;
 import com.rebuild.phoebe.simulator.SimulatorProperties;
 import com.rebuild.phoebe.simulator.auction.Candidate;
@@ -26,15 +26,15 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class BidAdvisor {
     private final Guard guard;
-    private final UnitMapper unitMapper;
-    private final PlanMapper planMapper;
+    private final UnitRepository unitRepository;
+    private final PlanRepository planRepository;
     private final CandidateLoader loader;
     private final SimulatorProperties props;
 
     public Map<String, Object> suggest(Long qaId) {
         QuestionAnswer qa = guard.qa(qaId);
-        Unit unit = unitMapper.selectById(qa.getUnitId());
-        Plan plan = planMapper.selectById(qa.getPlanId());
+        Unit unit = unitRepository.findById(qa.getUnitId()).orElse(null);
+        Plan plan = planRepository.findById(qa.getPlanId()).orElse(null);
         BigDecimal bid = qa.getBid() != null ? qa.getBid() : unit.getBid();
         double q = loader.quality(qaId);
         Map<String, Object> r = new LinkedHashMap<>();
