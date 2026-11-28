@@ -165,6 +165,7 @@
 | POST | `/admin/tasks/{name}/run` | 手动执行 `{args: []}`，返回执行记录 |
 | GET | `/admin/tasks/logs` | 执行记录（最近 50 条） |
 | GET | `/admin/alerts` | 告警记录 |
+| GET | `/admin/event-tracks` | 埋点事件（最近 100 条） |
 | GET | `/admin/mails` | 邮件发件箱 |
 | GET/POST/DELETE | `/admin/decision-words` | 华表关键词黑名单 `{word, type: HUABIAO/HUABIAO_LIKE, remark}` |
 | GET/POST/DELETE | `/admin/white-list` | 名单 `{type, value, remark}`，type：HUABIAO_USER_ID_BLACKLIST / CPT_SHORT_KEYWORD_WHITE / CPT_NOTIFY_ACCOUNT_IDS |

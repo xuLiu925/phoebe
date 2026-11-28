@@ -106,6 +106,8 @@ CREATE TABLE IF NOT EXISTS pb_question_answer (
     reject_reason  VARCHAR(512),
     audit_version  INT          NOT NULL DEFAULT 1 COMMENT '每次内容变更 +1，用于审核快照对应',
     attach_info    VARCHAR(1024) COMMENT '附加信息 JSON（质量分等），对齐原项目 attach_info',
+    qid            BIGINT       COMMENT '知识媒体（宝宝知道）问题 id，审核通过发布后回填',
+    encrypt_qid    VARCHAR(64)  COMMENT '对外加密问题 id',
     deleted        TINYINT      NOT NULL DEFAULT 0,
     created_at     DATETIME,
     updated_at     DATETIME,
@@ -499,4 +501,21 @@ CREATE TABLE IF NOT EXISTS pb_audit_result (
     updater         VARCHAR(64),
     KEY idx_ar_completed (completed, audit_mode),
     KEY idx_ar_material (material_type, material_id)
+);
+
+-- 埋点事件（原项目发往统一埋点平台，重建版落库）
+CREATE TABLE IF NOT EXISTS pb_event_track (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    product_line  VARCHAR(16)  NOT NULL DEFAULT 'ZSYX',
+    event_type    VARCHAR(32)  NOT NULL COMMENT 'ZSYX_IDEA/ZSYX_CPT',
+    event_stage   VARCHAR(32)  NOT NULL COMMENT 'PREPROCESS/LOCK_DATE_RANGES',
+    ader_id       BIGINT,
+    biz_id        BIGINT       NOT NULL DEFAULT 0,
+    detail        VARCHAR(2000),
+    created_at    DATETIME,
+    updated_at    DATETIME,
+    version       INT          NOT NULL DEFAULT 0,
+    creator       VARCHAR(64),
+    updater       VARCHAR(64),
+    KEY idx_et_type (event_type, event_stage)
 );

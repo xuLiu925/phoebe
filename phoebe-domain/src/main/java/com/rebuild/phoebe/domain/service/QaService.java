@@ -56,6 +56,7 @@ public class QaService implements AuditTargetHandler {
     private final AuditService auditService;
     private final OpLogService opLog;
     private final PlanFrontChainPublisher planFrontChainPublisher;
+    private final com.rebuild.phoebe.domain.service.media.QaMediaSyncService qaMediaSyncService;
     private final ApplicationEventPublisher eventPublisher;
 
     public List<QuestionAnswer> list(Long unitId, AuditStatus auditStatus, String keyword) {
@@ -194,6 +195,7 @@ public class QaService implements AuditTargetHandler {
         QuestionAnswer qa = guard.qa(id);
         repository.delete(qa);
         opLog.log(qa.getAccountId(), "QA", id, "DELETE", qa.getQuestion());
+        qaMediaSyncService.syncDeleted(qa);
         planFrontChainPublisher.publish(qa.getAccountId(), qa.getPlanId());
     }
 
@@ -295,6 +297,8 @@ public class QaService implements AuditTargetHandler {
         if (qa != null && Objects.equals(qa.getAuditVersion(), task.getTargetVersion())) {
             qa.setAuditStatus(AuditStatus.APPROVED);
             qa.setRejectReason(null);
+            // 发布到知识媒体（宝宝知道），首次通过回填 qid
+            qaMediaSyncService.syncApproved(qa);
             repository.save(qa);
             // 审核通过后异步计算质量分（事务提交后执行）
             eventPublisher.publishEvent(UpdateQaQualityEvent.builder().qaIds(List.of(qa.getId())).build());

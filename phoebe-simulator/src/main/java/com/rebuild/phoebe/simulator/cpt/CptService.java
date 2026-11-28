@@ -17,6 +17,8 @@ import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.service.AccountService;
 import com.rebuild.phoebe.domain.service.Guard;
 import com.rebuild.phoebe.domain.service.OpLogService;
+import com.rebuild.phoebe.domain.service.eventtrack.EventTrackCtx;
+import com.rebuild.phoebe.domain.service.eventtrack.EventTrackService;
 import com.rebuild.phoebe.domain.validate.CptCheckService;
 import com.rebuild.phoebe.domain.validate.dto.CheckResult;
 import com.rebuild.phoebe.domain.validate.dto.CptBizObject;
@@ -67,6 +69,7 @@ public class CptService {
     private final OpLogService opLog;
     private final CptProperties props;
     private final CptCheckService cptCheckService;
+    private final EventTrackService eventTrackService;
 
     @Data
     public static class Quote {
@@ -205,6 +208,18 @@ public class CptService {
                     "「" + o.getKeyword() + "」" + range.toDateRangeString() + " 共 " + range.days() + " 天，扣款 "
                             + o.getTotalPrice()
                             + (biz.getIgnoredConflicts().isEmpty() ? "" : "（已忽略：" + String.join("；", biz.getIgnoredConflicts()) + "）"));
+        }
+        // 锁定时段埋点（对应原项目 CPT 问题锁定时段事件）
+        for (CptOrder o : created) {
+            eventTrackService.sendEventTrackCtx(EventTrackCtx.builder()
+                    .eventType(EventTrackCtx.TYPE_CPT)
+                    .eventStage(EventTrackCtx.STAGE_LOCK_DATE_RANGES)
+                    .aderId(o.getAccountId())
+                    .bizId(o.getId())
+                    .detail(Map.of("keyword", o.getKeyword(), "keywordNorm", o.getKeywordNorm(),
+                            "range", o.getStartDate() + "~" + o.getEndDate(),
+                            "ignoredConflicts", biz.getIgnoredConflicts()))
+                    .build());
         }
         return decorate(created.stream().map(o -> repository.findById(o.getId()).orElse(null)).collect(Collectors.toList()));
     }

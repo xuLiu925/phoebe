@@ -17,7 +17,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import com.rebuild.phoebe.domain.service.eventtrack.EventTrackCtx;
+import com.rebuild.phoebe.domain.service.eventtrack.EventTrackService;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -47,6 +50,8 @@ public class QaBaseInfoFilter extends AbstractCheckFilter<QaBizObject> {
     private PlanRepository planRepository;
     @Autowired
     private PhoebeRules rules;
+    @Autowired
+    private EventTrackService eventTrackService;
 
     @Override
     public CheckResult<QaBizObject> check(Long userId, Long opUid, QaBizObject model) {
@@ -59,6 +64,14 @@ public class QaBaseInfoFilter extends AbstractCheckFilter<QaBizObject> {
                 String simpleTitle = ZhConverterUtil.toSimple(processedTitle);
                 log.info("convert traditional question to simple, userId: {}, old: {}, new: {}",
                         userId, processedTitle, simpleTitle);
+                eventTrackService.sendEventTrackCtx(EventTrackCtx.builder()
+                        .eventType(EventTrackCtx.TYPE_IDEA)
+                        .eventStage(EventTrackCtx.STAGE_PREPROCESS)
+                        .aderId(userId)
+                        .bizId(model.getId() != null ? model.getId() : 0)
+                        .detail(Map.of("preprocessType", "CONVERT_TRADITIONAL_TO_SIMPLE",
+                                "oldTitle", processedTitle, "newTitle", simpleTitle))
+                        .build());
                 model.setQuestion(simpleTitle);
             } else {
                 model.setQuestion(processedTitle);

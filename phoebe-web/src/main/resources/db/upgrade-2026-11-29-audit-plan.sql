@@ -1,5 +1,5 @@
 -- =====================================================================
--- 已有 MySQL 库升级（2026-11-29）：审核结果表、审核渠道、计划类型、计划前链字段。
+-- 已有 MySQL 库升级（2026-11-29）：审核结果表、审核渠道、计划类型、计划前链字段、问答 qid、埋点表。
 -- 新库无需执行（schema.sql 已包含）。可重复执行。
 -- 用法：mysql -u<user> -p <库名> < upgrade-2026-11-29-audit-plan.sql
 -- =====================================================================
@@ -54,4 +54,31 @@ CREATE TABLE IF NOT EXISTS pb_audit_result (
     updater         VARCHAR(64),
     KEY idx_ar_completed (completed, audit_mode),
     KEY idx_ar_material (material_type, material_id)
+);
+
+SET @ddl = IF((SELECT COUNT(*) FROM information_schema.columns
+               WHERE table_schema = DATABASE() AND table_name = 'pb_question_answer' AND column_name = 'qid') = 0,
+    'ALTER TABLE pb_question_answer ADD COLUMN qid BIGINT NULL', 'DO 0');
+PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @ddl = IF((SELECT COUNT(*) FROM information_schema.columns
+               WHERE table_schema = DATABASE() AND table_name = 'pb_question_answer' AND column_name = 'encrypt_qid') = 0,
+    'ALTER TABLE pb_question_answer ADD COLUMN encrypt_qid VARCHAR(64) NULL', 'DO 0');
+PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- 埋点事件（原项目发往统一埋点平台，重建版落库）
+CREATE TABLE IF NOT EXISTS pb_event_track (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    product_line  VARCHAR(16)  NOT NULL DEFAULT 'ZSYX',
+    event_type    VARCHAR(32)  NOT NULL COMMENT 'ZSYX_IDEA/ZSYX_CPT',
+    event_stage   VARCHAR(32)  NOT NULL COMMENT 'PREPROCESS/LOCK_DATE_RANGES',
+    ader_id       BIGINT,
+    biz_id        BIGINT       NOT NULL DEFAULT 0,
+    detail        VARCHAR(2000),
+    created_at    DATETIME,
+    updated_at    DATETIME,
+    version       INT          NOT NULL DEFAULT 0,
+    creator       VARCHAR(64),
+    updater       VARCHAR(64),
+    KEY idx_et_type (event_type, event_stage)
 );

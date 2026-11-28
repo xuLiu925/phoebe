@@ -61,6 +61,12 @@
           </InlineEdit>
         </template>
       </el-table-column>
+      <el-table-column label="宝宝知道问题" width="120">
+        <template #default="{ row }">
+          <el-tooltip v-if="row.qid" :content="'加密 id：' + row.encryptQid"><span>{{ row.qid }}</span></el-tooltip>
+          <span v-else class="muted">未发布</span>
+        </template>
+      </el-table-column>
       <el-table-column label="推广单元" min-width="110"><template #default="{ row }">{{ unitName(row.unitId) }}</template></el-table-column>
       <el-table-column label="展现" width="75" sortable :sort-by="r => s(r).impressions"><template #default="{ row }">{{ s(row).impressions }}</template></el-table-column>
       <el-table-column label="点击" width="70"><template #default="{ row }">{{ s(row).clicks }}</template></el-table-column>

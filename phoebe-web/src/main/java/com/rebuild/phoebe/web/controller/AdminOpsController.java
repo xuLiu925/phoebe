@@ -97,6 +97,15 @@ public class AdminOpsController {
         return Result.ok(mailLogRepository.findAll(Pages.idDesc(1, 50)).getContent());
     }
 
+    @Autowired
+    private com.rebuild.phoebe.domain.repository.EventTrackRepository eventTrackRepository;
+
+    @Operation(summary = "埋点事件（最近 100 条）")
+    @GetMapping("/event-tracks")
+    public Result<List<com.rebuild.phoebe.domain.entity.EventTrack>> eventTracks() {
+        return Result.ok(eventTrackRepository.findTop100ByOrderByIdDesc());
+    }
+
     // ------------------------------------------------------------------ 华表关键词黑名单
 
     @GetMapping("/decision-words")
