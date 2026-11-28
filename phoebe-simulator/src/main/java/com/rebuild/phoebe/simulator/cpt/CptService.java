@@ -17,6 +17,8 @@ import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.service.AccountService;
 import com.rebuild.phoebe.domain.service.Guard;
 import com.rebuild.phoebe.domain.service.OpLogService;
+import com.rebuild.phoebe.domain.service.eventtrack.EventTrackCtx;
+import com.rebuild.phoebe.domain.service.eventtrack.EventTrackService;
 import com.rebuild.phoebe.domain.validate.CptCheckService;
 import com.rebuild.phoebe.domain.validate.dto.CheckResult;
 import com.rebuild.phoebe.domain.validate.dto.CptBizObject;
@@ -67,6 +69,7 @@ public class CptService {
     private final OpLogService opLog;
     private final CptProperties props;
     private final CptCheckService cptCheckService;
+    private final EventTrackService eventTrackService;
 
     @Data
     public static class Quote {
@@ -206,6 +209,18 @@ public class CptService {
                             + o.getTotalPrice()
                             + (biz.getIgnoredConflicts().isEmpty() ? "" : "（已忽略：" + String.join("；", biz.getIgnoredConflicts()) + "）"));
         }
+        // 锁定时段埋点（对应原项目 CPT 问题锁定时段事件）
+        for (CptOrder o : created) {
+            eventTrackService.sendEventTrackCtx(EventTrackCtx.builder()
+                    .eventType(EventTrackCtx.TYPE_CPT)
+                    .eventStage(EventTrackCtx.STAGE_LOCK_DATE_RANGES)
+                    .aderId(o.getAccountId())
+                    .bizId(o.getId())
+                    .detail(Map.of("keyword", o.getKeyword(), "keywordNorm", o.getKeywordNorm(),
+                            "range", o.getStartDate() + "~" + o.getEndDate(),
+                            "ignoredConflicts", biz.getIgnoredConflicts()))
+                    .build());
+        }
         return decorate(created.stream().map(o -> repository.findById(o.getId()).orElse(null)).collect(Collectors.toList()));
     }
 
@@ -218,6 +233,9 @@ public class CptService {
         guard.check(o.getAccountId());
         if (CptOrder.CANCELED.equals(o.getStatus())) {
             throw BizException.state("订单已取消");
+        }
+        if (o.getSalesOrderId() != null) {
+            throw BizException.state("询价单售卖的排期随订单下线释放，请在 CPT 订单上操作下线");
         }
         LocalDate today = LocalDate.now();
         if (o.getEndDate().isBefore(today)) {
@@ -350,7 +368,7 @@ public class CptService {
         for (CptOrder o : orders) {
             o.setQuestion(questions.getOrDefault(o.getQaId(), "(问答已删除 #" + o.getQaId() + ")"));
             if (CptOrder.CANCELED.equals(o.getStatus())) {
-                o.setPhase("已取消");
+                o.setPhase(o.getSalesOrderId() != null ? "已释放" : "已取消");
             } else if (o.getStartDate().isAfter(today)) {
                 o.setPhase("待开始");
             } else if (o.getEndDate().isBefore(today)) {

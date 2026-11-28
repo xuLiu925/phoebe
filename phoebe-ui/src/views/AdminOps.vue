@@ -44,6 +44,16 @@
           <iframe v-if="mail" class="mail" :srcdoc="mail.content" sandbox=""></iframe>
         </el-dialog>
       </el-tab-pane>
+      <el-tab-pane label="埋点事件" name="events">
+        <el-table :data="eventTracks" border size="small">
+          <el-table-column prop="createdAt" label="时间" width="170" />
+          <el-table-column prop="eventType" label="类型" width="110" />
+          <el-table-column prop="eventStage" label="环节" width="150" />
+          <el-table-column prop="aderId" label="账户" width="70" />
+          <el-table-column prop="bizId" label="业务 id" width="90" />
+          <el-table-column prop="detail" label="明细" min-width="360" />
+        </el-table>
+      </el-tab-pane>
       <el-tab-pane label="华表关键词黑名单" name="words">
         <div class="pb-toolbar">
           <el-input v-model="w.word" placeholder="词" style="width:180px" />
@@ -112,6 +122,7 @@ const alerts = ref([])
 const mails = ref([])
 const mail = ref(null)
 const words = ref([])
+const eventTracks = ref([])
 const lists = ref([])
 const occupations = ref([])
 const w = reactive({ word: '', type: 'HUABIAO', remark: '' })
@@ -125,6 +136,7 @@ async function load() {
     taskLogs.value = await http.get('/admin/tasks/logs')
   } else if (tab.value === 'alerts') alerts.value = await http.get('/admin/alerts')
   else if (tab.value === 'mails') mails.value = await http.get('/admin/mails')
+  else if (tab.value === 'events') eventTracks.value = await http.get('/admin/event-tracks')
   else if (tab.value === 'words') words.value = await http.get('/admin/decision-words')
   else if (tab.value === 'lists') lists.value = await http.get('/admin/white-list')
   else if (tab.value === 'occupations') occupations.value = await http.get('/admin/huabiao-occupations')

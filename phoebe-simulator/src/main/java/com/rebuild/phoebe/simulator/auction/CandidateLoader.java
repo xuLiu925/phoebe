@@ -97,6 +97,11 @@ public class CandidateLoader {
             }
             Account account = accounts.get(qa.getAccountId());
             List<String> reasons = new ArrayList<>(eligibility.qaBlockers(qa, unit));
+            if (plan.getPlanType() == com.rebuild.phoebe.domain.enums.PlanType.CPT) {
+                reasons.add("CPT 计划不参与 CPC 竞价（只通过 CPT 订单展现）");
+            } else if (plan.getPlanType() == com.rebuild.phoebe.domain.enums.PlanType.CPM) {
+                reasons.add("CPM 计划按千次展现计费，重建版投放模拟未实现 CPM 竞价");
+            }
             reasons.addAll(planBlockers.computeIfAbsent(plan.getId(), id -> eligibility.planBlockers(plan, account, at)));
             if (com.rebuild.phoebe.domain.service.TargetingRules.ipExcluded(plan, ip)) {
                 reasons.add("网民 IP 已被计划排除");

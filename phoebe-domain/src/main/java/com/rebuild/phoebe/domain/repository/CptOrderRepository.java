@@ -10,6 +10,14 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 public interface CptOrderRepository extends JpaRepository<CptOrder, Long>, JpaSpecificationExecutor<CptOrder> {
     List<CptOrder> findByAccountIdOrderByIdDesc(Long accountId);
 
+    List<CptOrder> findByQaIdAndStatus(Long qaId, String status);
+
+    List<CptOrder> findBySalesOrderIdOrderByIdDesc(Long salesOrderId);
+
+    List<CptOrder> findBySalesOrderIdAndStatus(Long salesOrderId, String status);
+
+    List<CptOrder> findBySalesOrderIdIn(java.util.Collection<Long> salesOrderIds);
+
     List<CptOrder> findByStatusAndEndDateGreaterThanEqual(String status, LocalDate date);
 
     List<CptOrder> findByKeywordNormAndStatusAndEndDateGreaterThanEqual(String keywordNorm, String status, LocalDate date);

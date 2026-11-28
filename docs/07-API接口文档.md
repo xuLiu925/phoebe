@@ -120,6 +120,12 @@
 | GET | `/audit/tasks/{id}` | 详情（`snapshot` 为 JSON 字符串） |
 | POST | `/audit/tasks/{id}/approve` | `{reason?}` |
 | POST | `/audit/tasks/{id}/reject` | `{reason}`（必填） |
+| POST | `/audit/tasks/{id}/patrol-reject` | 巡审拒绝 `{reason}`：只能对审核通过的任务发起，生成巡审任务与巡审结果，回写后物料下线 |
+| GET | `/audit/results` | 审核结果（审核系统产出，最近 100 条），`completed=0` 表示尚未回写 |
+
+审核结果回写方式由 `phoebe.audit.writeback-mode` 控制：`SYNC`（默认）审核后立即回写；`TASK` 与原项目一致，需执行 `auditNotifyTask`（巡审结果执行 `auditNotifyTask PATROL`）。
+
+计划接口：新建计划请求可带 `planType`（CPC/CPM/CPT，默认 CPC，创建后不可改）；计划返回包含 `planType`、`frontStatus`（VALID/INVALID）、`frontReasons`、`frontRefreshTime`。
 
 ## 模拟投放
 | 方法 | 路径 | 说明 |
@@ -150,6 +156,22 @@
 | POST | `/cpt/orders/{id}/cancel` | 取消：开始前全额退；投放中退明天起天数 |
 | GET | `/cpt/report?from=&to=` | CPT 报告：按订单统计时间范围内的展现、点击、实付 |
 
+### CPT 售卖（询价单与订单）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/cpt/sales/packages` | 售卖套餐：`[{code, name, periods:[{days, ideaLimitSize, price}]}]` |
+| GET | `/cpt/sales/ask-orders` | 询价单列表（广告主看自己的；管理员未代登录看全部），状态 ASKING/ORDERED/CANCELED/REFUND |
+| POST | `/cpt/sales/ask-orders` | 管理员录入 `{accountId, packageCode, periodDays, copies, effectDate, salesEmail, remark}`；结束日期 = 开始日期 + 周期天数 − 1，总价 = 每份价格 × 份数 |
+| POST | `/cpt/sales/ask-orders/{id}/cancel` | 管理员作废待确认的询价单 |
+| POST | `/cpt/sales/ask-orders/{id}/confirm` | 广告主确认：从余额扣款，生成订单（开始日期在今天之后为 WAIT_ONLINE，否则 ONLINE）；余额不足 402 |
+| GET | `/cpt/sales/orders` | 订单列表：含 `ideaLimit`、`ideaCount`、`planId`、`planName`、`packageName`；查询前刷新状态 |
+| POST | `/cpt/sales/orders/{id}/offline` | 下线退款：返回 `refundAmount`；释放排期、询价单全部订单下线后标记 REFUND、暂停 CPT 计划；重复操作 409 |
+| GET | `/cpt/sales/orders/{id}/schedules` | 订单下的问题排期（`supplement` 区分订单时段与补量，`phase` 待开始/投放中/已结束/已释放） |
+| POST | `/cpt/sales/orders/{id}/supplements` | 管理员补量 `{qaId, startDate, endDate, ignoreConflict}`，返回新增排期 |
+
+新建 CPT 计划时必须带 `askOrderId`（已确认的询价单），计划返回 `cptAskOrderId`、`cptOrderId`、`onlineDate`、`offlineDate`；一个订单只能绑定一个计划。CPT 计划下新建问题、修改问题标题时，问题标题锁定订单时段（含补量），部分冲突返回 409，请求带 `ignoreConflict: true` 只锁定可用日期；超过问题数上限 429。
+
 模拟检索 `/simulator/search` 的返回中：广告项带 `billingType`（CPC/CPT），命中 CPT 时 `cpt` 字段给出订单信息；点击返回带 `billingType`。
 
 ## 运营后台：任务 / 告警 / 名单（ADMIN）
@@ -159,6 +181,7 @@
 | POST | `/admin/tasks/{name}/run` | 手动执行 `{args: []}`，返回执行记录 |
 | GET | `/admin/tasks/logs` | 执行记录（最近 50 条） |
 | GET | `/admin/alerts` | 告警记录 |
+| GET | `/admin/event-tracks` | 埋点事件（最近 100 条） |
 | GET | `/admin/mails` | 邮件发件箱 |
 | GET/POST/DELETE | `/admin/decision-words` | 华表关键词黑名单 `{word, type: HUABIAO/HUABIAO_LIKE, remark}` |
 | GET/POST/DELETE | `/admin/white-list` | 名单 `{type, value, remark}`，type：HUABIAO_USER_ID_BLACKLIST / CPT_SHORT_KEYWORD_WHITE / CPT_NOTIFY_ACCOUNT_IDS |

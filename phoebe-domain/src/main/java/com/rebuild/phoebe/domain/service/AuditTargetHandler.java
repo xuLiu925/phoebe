@@ -10,4 +10,9 @@ public interface AuditTargetHandler {
     void onApproved(AuditTask task);
 
     void onRejected(AuditTask task, String reason);
+
+    /** 物料所属计划（回写后据此刷新计划前链），找不到返回 null。 */
+    default Long planIdOf(AuditTask task) {
+        return null;
+    }
 }

@@ -25,6 +25,8 @@ public class CptBizObject {
     private boolean ignoreConflict;
     /** 编辑/补量时排除自身订单。 */
     private Long excludeOrderId;
+    /** 修改 CPT 问题时排除该问题自己已锁定的排期。 */
+    private Long excludeQaId;
 
     private List<CptDateRange> availableRanges = new ArrayList<>();
     /** 被忽略的冲突说明（下单后写入操作记录）。 */

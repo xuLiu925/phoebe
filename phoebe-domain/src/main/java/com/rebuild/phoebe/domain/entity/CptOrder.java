@@ -45,6 +45,10 @@ public class CptOrder extends BaseEntity {
     private BigDecimal refundAmount;
     private String status;
     private LocalDateTime canceledAt;
+    /** 所属 CPT 订单（询价单售卖流程生成的排期才有；自助包词为空）。 */
+    private Long salesOrderId;
+    /** 是否补量排期（对应原项目 CptLaunchSchedule.supplement）。 */
+    private Boolean supplement;
 
     /** 展示用状态：待开始 / 投放中 / 已结束 / 已取消（非表字段）。 */
     @Transient

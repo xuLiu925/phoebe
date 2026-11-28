@@ -42,6 +42,10 @@ public class QuestionAnswer extends BaseEntity {
     private Integer auditVersion;
     /** 附加信息 JSON（质量分等），见 QaAttachInfo。 */
     private String attachInfo;
+    /** 知识媒体（宝宝知道）上的问题 id，审核通过发布后回填。 */
+    private Long qid;
+    /** 对外展示的加密问题 id（问题页地址用）。 */
+    private String encryptQid;
     /** 逻辑删除标记：0 正常，1 已删除（删除走 @SQLDelete，查询由 @SQLRestriction 过滤）。 */
     private Integer deleted = 0;
 }

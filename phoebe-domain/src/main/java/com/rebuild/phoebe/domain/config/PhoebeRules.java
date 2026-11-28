@@ -59,6 +59,13 @@ public class PhoebeRules {
     private BigDecimal bidMin = new BigDecimal("0.30");
     private BigDecimal bidMax = new BigDecimal("999.99");
 
+    @Evidence(level = EvidenceLevel.CONFIRMED, note = "原项目 CPM 计划的最低出价与 CPC 不同；数值 [U]（CPM 为千次展现价）")
+    private BigDecimal cpmBidMin = new BigDecimal("5.00");
+
+    public BigDecimal bidMinOf(com.rebuild.phoebe.domain.enums.PlanType planType) {
+        return planType == com.rebuild.phoebe.domain.enums.PlanType.CPM ? cpmBidMin : bidMin;
+    }
+
     @Evidence(level = EvidenceLevel.UNKNOWN, note = "最低日预算为示例值；预算可不限 [P:A]")
     private BigDecimal budgetMin = new BigDecimal("50");
 

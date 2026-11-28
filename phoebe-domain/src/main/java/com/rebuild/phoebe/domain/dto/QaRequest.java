@@ -15,4 +15,6 @@ public class QaRequest {
     /** null = 使用单元出价。 */
     private BigDecimal bid;
     private QaSource source;
+    /** CPT 问题部分时段冲突时，忽略冲突只锁定可用日期。 */
+    private Boolean ignoreConflict;
 }

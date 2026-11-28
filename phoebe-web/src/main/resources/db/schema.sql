@@ -57,6 +57,14 @@ CREATE TABLE IF NOT EXISTS pb_plan (
     version           INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
     creator           VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
     updater           VARCHAR(64)  COMMENT '最后修改人',
+    plan_type          VARCHAR(8)   NOT NULL DEFAULT 'CPC' COMMENT '计划类型 CPC/CPM/CPT，创建后不可改',
+    front_status       VARCHAR(16)  COMMENT '前链状态 VALID/INVALID（物料链路是否完整）',
+    front_reasons      VARCHAR(512) COMMENT '前链不可投放原因',
+    front_refresh_time DATETIME     COMMENT '前链最近刷新时间',
+    cpt_ask_order_id   BIGINT       COMMENT 'CPT 计划绑定的询价单',
+    cpt_order_id       BIGINT       COMMENT 'CPT 计划绑定的订单',
+    online_date        DATE         COMMENT 'CPT 计划上线日期（订单投放开始）',
+    offline_date       DATE         COMMENT 'CPT 计划下线日期（订单投放结束）',
     KEY idx_plan_account (account_id)
 );
 
@@ -102,6 +110,8 @@ CREATE TABLE IF NOT EXISTS pb_question_answer (
     reject_reason  VARCHAR(512),
     audit_version  INT          NOT NULL DEFAULT 1 COMMENT '每次内容变更 +1，用于审核快照对应',
     attach_info    VARCHAR(1024) COMMENT '附加信息 JSON（质量分等），对齐原项目 attach_info',
+    qid            BIGINT       COMMENT '知识媒体（宝宝知道）问题 id，审核通过发布后回填',
+    encrypt_qid    VARCHAR(64)  COMMENT '对外加密问题 id',
     deleted        TINYINT      NOT NULL DEFAULT 0,
     created_at     DATETIME,
     updated_at     DATETIME,
@@ -232,6 +242,7 @@ CREATE TABLE IF NOT EXISTS pb_audit_task (
     creator           VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
     updater           VARCHAR(64)  COMMENT '最后修改人',
     audited_at        DATETIME,
+    audit_mode        VARCHAR(16) NOT NULL DEFAULT 'INCREMENT' COMMENT '审核渠道 INCREMENT 增量 / PATROL 巡审',
     KEY idx_audit_status (status)
 );
 
@@ -357,8 +368,8 @@ CREATE TABLE IF NOT EXISTS pb_cpt_order (
     plan_id        BIGINT         NOT NULL,
     unit_id        BIGINT         NOT NULL,
     qa_id          BIGINT         NOT NULL COMMENT '包词期间展示的问答',
-    keyword        VARCHAR(64)    NOT NULL COMMENT '包断的词（展示用原文）',
-    keyword_norm   VARCHAR(64)    NOT NULL COMMENT '归一化后的词，用于独占冲突检查与匹配',
+    keyword        VARCHAR(128)   NOT NULL COMMENT '包断的词（展示用原文；询价单售卖流程为问题标题）',
+    keyword_norm   VARCHAR(128)   NOT NULL COMMENT '归一化后的词，用于独占冲突检查与匹配',
     start_date     DATE           NOT NULL,
     end_date       DATE           NOT NULL,
     daily_price    DECIMAL(10, 2) NOT NULL COMMENT '日单价（定价规则 [U]）',
@@ -366,13 +377,16 @@ CREATE TABLE IF NOT EXISTS pb_cpt_order (
     refund_amount  DECIMAL(12, 2) NOT NULL DEFAULT 0,
     status         VARCHAR(16)    NOT NULL DEFAULT 'ACTIVE' COMMENT 'ACTIVE/CANCELED；待开始/投放中/已结束由日期推导',
     canceled_at    DATETIME,
+    sales_order_id BIGINT         COMMENT '所属 CPT 订单（询价单售卖流程的排期）',
+    supplement     TINYINT(1)     NOT NULL DEFAULT 0 COMMENT '是否补量排期',
     created_at     DATETIME,
     updated_at     DATETIME,
     version        INT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本（JPA @Version），每次更新 +1',
     creator        VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
     updater        VARCHAR(64)  COMMENT '最后修改人',
     KEY idx_cpt_keyword (keyword_norm, start_date, end_date),
-    KEY idx_cpt_account (account_id)
+    KEY idx_cpt_account (account_id),
+    KEY idx_cpt_sales_order (sales_order_id)
 );
 
 -- =====================================================================
@@ -467,4 +481,94 @@ CREATE TABLE IF NOT EXISTS pb_task_log (
     creator     VARCHAR(64)  COMMENT '创建人（登录用户名，后台任务为 system）',
     updater     VARCHAR(64)  COMMENT '最后修改人',
     KEY idx_task_name (task_name, started_at)
+);
+
+-- =====================================================================
+-- 2026-11-29：审核结果回写、计划类型、计划前链
+-- =====================================================================
+
+-- 审核结果（模拟外部审核系统产出）：auditNotifyTask 按物料取最新一条回写，成功后 completed=1
+CREATE TABLE IF NOT EXISTS pb_audit_result (
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+    audit_task_id   BIGINT       NOT NULL,
+    account_id      BIGINT       NOT NULL,
+    material_type   VARCHAR(16)  NOT NULL COMMENT 'QA/MIDDLE_PAGE/CREATIVE',
+    material_id     BIGINT       NOT NULL COMMENT 'QA/创意 id；中间页为版本 id',
+    status          VARCHAR(16)  NOT NULL COMMENT 'APPROVED/REJECTED',
+    audit_mode      VARCHAR(16)  NOT NULL DEFAULT 'INCREMENT' COMMENT 'INCREMENT/PATROL',
+    manual_reasons  VARCHAR(1024) COMMENT '人审理由 JSON 数组（回写时优先）',
+    machine_reasons VARCHAR(1024) COMMENT '机审理由 JSON 数组',
+    auditor_id      BIGINT,
+    completed       TINYINT      NOT NULL DEFAULT 0 COMMENT '0 未回写 / 1 已回写',
+    completed_at    DATETIME,
+    created_at      DATETIME,
+    updated_at      DATETIME,
+    version         INT          NOT NULL DEFAULT 0,
+    creator         VARCHAR(64),
+    updater         VARCHAR(64),
+    KEY idx_ar_completed (completed, audit_mode),
+    KEY idx_ar_material (material_type, material_id)
+);
+
+-- 埋点事件（原项目发往统一埋点平台，重建版落库）
+CREATE TABLE IF NOT EXISTS pb_event_track (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    product_line  VARCHAR(16)  NOT NULL DEFAULT 'ZSYX',
+    event_type    VARCHAR(32)  NOT NULL COMMENT 'ZSYX_IDEA/ZSYX_CPT',
+    event_stage   VARCHAR(32)  NOT NULL COMMENT 'PREPROCESS/LOCK_DATE_RANGES',
+    ader_id       BIGINT,
+    biz_id        BIGINT       NOT NULL DEFAULT 0,
+    detail        VARCHAR(2000),
+    created_at    DATETIME,
+    updated_at    DATETIME,
+    version       INT          NOT NULL DEFAULT 0,
+    creator       VARCHAR(64),
+    updater       VARCHAR(64),
+    KEY idx_et_type (event_type, event_stage)
+);
+
+-- CPT 询价单（销售录入，广告主确认后生成订单；对应原项目 AskOrder）
+CREATE TABLE IF NOT EXISTS pb_cpt_ask_order (
+    id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+    account_id       BIGINT         NOT NULL,
+    package_code     VARCHAR(32)    NOT NULL COMMENT '套餐编码（原项目子资源）',
+    package_name     VARCHAR(64)    NOT NULL,
+    period_days      INT            NOT NULL COMMENT '投放周期天数',
+    copies           INT            NOT NULL DEFAULT 1 COMMENT '份数',
+    idea_limit_size  INT            NOT NULL COMMENT '每份可建问题数',
+    effect_date      DATE           NOT NULL,
+    expire_date      DATE           NOT NULL,
+    unit_price       DECIMAL(12, 2) NOT NULL COMMENT '每份价格',
+    total_price      DECIMAL(12, 2) NOT NULL,
+    sales_email      VARCHAR(128)   COMMENT '销售邮箱（华表冲突巡检邮件抄送）',
+    remark           VARCHAR(255),
+    status           VARCHAR(16)    NOT NULL DEFAULT 'ASKING' COMMENT 'ASKING/ORDERED/CANCELED/REFUND',
+    created_at       DATETIME,
+    updated_at       DATETIME,
+    version          INT          NOT NULL DEFAULT 0,
+    creator          VARCHAR(64),
+    updater          VARCHAR(64),
+    KEY idx_ask_account (account_id)
+);
+
+-- CPT 订单（询价单确认后生成；对应原项目 CptOrder，决定 CPT 计划上下线日期与问题数上限）
+CREATE TABLE IF NOT EXISTS pb_cpt_sales_order (
+    id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+    account_id       BIGINT         NOT NULL,
+    ask_order_id     BIGINT         NOT NULL,
+    effect_date      DATE           NOT NULL,
+    expire_date      DATE           NOT NULL,
+    copies           INT            NOT NULL DEFAULT 1,
+    idea_limit       INT            NOT NULL COMMENT '可建问题数 = 每份问题数 × 份数',
+    amount           DECIMAL(12, 2) NOT NULL,
+    refund_amount    DECIMAL(12, 2) NOT NULL DEFAULT 0,
+    status           VARCHAR(16)    NOT NULL DEFAULT 'WAIT_ONLINE' COMMENT 'WAIT_ONLINE/ONLINE/OFFLINE',
+    offline_at       DATETIME,
+    created_at       DATETIME,
+    updated_at       DATETIME,
+    version          INT          NOT NULL DEFAULT 0,
+    creator          VARCHAR(64),
+    updater          VARCHAR(64),
+    KEY idx_so_account (account_id),
+    KEY idx_so_ask (ask_order_id)
 );

@@ -37,6 +37,16 @@
           </el-icon>
         </template>
       </el-table-column>
+      <el-table-column label="类型" width="64"><template #default="{ row }">{{ row.plan.planType || 'CPC' }}</template></el-table-column>
+      <el-table-column label="前链" width="90">
+        <template #default="{ row }">
+          <el-tooltip :content="(row.plan.frontReasons || '物料链路完整') + (row.plan.frontRefreshTime ? '（刷新于 ' + row.plan.frontRefreshTime + '）' : '')">
+            <el-tag size="small" :type="row.plan.frontStatus === 'VALID' ? 'success' : row.plan.frontStatus ? 'danger' : 'info'">
+              {{ row.plan.frontStatus === 'VALID' ? '完整' : row.plan.frontStatus ? '不完整' : '未刷新' }}
+            </el-tag>
+          </el-tooltip>
+        </template>
+      </el-table-column>
       <el-table-column label="计划预算（元）" width="120">
         <template #default="{ row }">
           <InlineEdit :value="row.plan.budget" type="number" :min="50" :step="50" hint="清空表示不限预算" @save="v => patch(row.plan, { budget: v })">

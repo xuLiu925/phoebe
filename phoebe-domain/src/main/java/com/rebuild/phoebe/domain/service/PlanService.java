@@ -17,6 +17,8 @@ import com.rebuild.phoebe.domain.repository.MiddlePageRepository;
 import com.rebuild.phoebe.domain.repository.PlanRepository;
 import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.repository.UnitRepository;
+import com.rebuild.phoebe.domain.service.frontchain.PlanFrontChainPublisher;
+import com.rebuild.phoebe.domain.enums.PlanType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +43,8 @@ public class PlanService {
     private final EligibilityService eligibility;
     private final StatService statService;
     private final OpLogService opLog;
+    private final PlanFrontChainPublisher planFrontChainPublisher;
+    private final com.rebuild.phoebe.domain.service.cpt.CptSalesService cptSalesService;
 
     public List<PlanView> list(Long accountId) {
         Account account = accountRepository.findById(accountId).orElse(null);
@@ -80,6 +84,7 @@ public class PlanService {
         p.setStatus(RunStatus.ACTIVE);
         p = planRepository.save(p);
         opLog.log(accountId, "PLAN", p.getId(), "CREATE", req);
+        planFrontChainPublisher.publish(accountId, p.getId());
         return p;
     }
 
@@ -89,10 +94,20 @@ public class PlanService {
         apply(p, req);
         p = planRepository.save(p);
         opLog.log(p.getAccountId(), "PLAN", id, "UPDATE", req);
+        planFrontChainPublisher.publish(p.getAccountId(), id);
         return p;
     }
 
     private void apply(Plan p, PlanRequest req) {
+        if (p.getId() == null) {
+            p.setPlanType(req.getPlanType() == null ? PlanType.CPC : req.getPlanType());
+            if (p.getPlanType() == PlanType.CPT) {
+                // 手动创建 CPT 计划：填充订单 id 和上下线日期
+                cptSalesService.bindPlan(p, req.getAskOrderId());
+            }
+        } else if (req.getPlanType() != null && req.getPlanType() != p.getPlanType()) {
+            throw BizException.badRequest("计划类型创建后不能修改");
+        }
         String name = req.getName().trim();
         long dup = p.getId() == null
                 ? planRepository.countByAccountIdAndName(p.getAccountId(), name)
@@ -124,6 +139,7 @@ public class PlanService {
             p.setStatus(status);
             p = planRepository.save(p);
             opLog.log(p.getAccountId(), "PLAN", id, status == RunStatus.ACTIVE ? "ENABLE" : "PAUSE", null);
+            planFrontChainPublisher.publish(p.getAccountId(), id);
         }
         return p;
     }

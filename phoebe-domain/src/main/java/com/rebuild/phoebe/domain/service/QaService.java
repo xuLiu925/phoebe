@@ -11,7 +11,9 @@ import com.rebuild.phoebe.domain.config.PhoebeRules;
 import com.rebuild.phoebe.domain.dto.ExcelImportResult;
 import com.rebuild.phoebe.domain.dto.QaRequest;
 import com.rebuild.phoebe.domain.entity.AuditTask;
+import com.rebuild.phoebe.domain.entity.Plan;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
+import com.rebuild.phoebe.domain.service.cpt.CptQuestionLockService;
 import com.rebuild.phoebe.domain.entity.Unit;
 import com.rebuild.phoebe.domain.enums.AuditStatus;
 import com.rebuild.phoebe.domain.enums.AuditTargetType;
@@ -21,6 +23,7 @@ import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.validate.QaCheckService;
 import com.rebuild.phoebe.domain.validate.dto.CheckResult;
 import com.rebuild.phoebe.domain.validate.dto.QaBizObject;
+import com.rebuild.phoebe.domain.service.frontchain.PlanFrontChainPublisher;
 import lombok.RequiredArgsConstructor;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.Row;
@@ -54,7 +57,10 @@ public class QaService implements AuditTargetHandler {
     private final QaCheckService qaCheckService;
     private final AuditService auditService;
     private final OpLogService opLog;
+    private final PlanFrontChainPublisher planFrontChainPublisher;
+    private final com.rebuild.phoebe.domain.service.media.QaMediaSyncService qaMediaSyncService;
     private final ApplicationEventPublisher eventPublisher;
+    private final com.rebuild.phoebe.domain.service.cpt.CptQuestionLockService cptLockService;
 
     public List<QuestionAnswer> list(Long unitId, AuditStatus auditStatus, String keyword) {
         guard.unit(unitId);
@@ -107,8 +113,19 @@ public class QaService implements AuditTargetHandler {
 
     @Evidence(level = EvidenceLevel.PUBLIC, source = "B", note = "每个单元下最多有100条问答")
     private QuestionAnswer doCreate(Unit unit, QaRequest req) {
+        // CPT 计划：订单未下线、问题数不超过上限，问题标题锁定订单投放时段
+        Plan cptPlan = cptLockService.cptPlanOf(unit.getPlanId());
+        if (cptPlan != null) {
+            cptLockService.checkBeforeCreate(cptPlan, 1);
+        }
         QaBizObject biz = qaCheckService.checkOrThrow(toBiz(unit, null, req));
-        return insert(biz);
+        CptQuestionLockService.LockPlan lockPlan = cptPlan == null ? null
+                : cptLockService.check(cptPlan, null, biz.getQuestion(), Boolean.TRUE.equals(req.getIgnoreConflict()));
+        QuestionAnswer qa = insert(biz);
+        if (cptPlan != null) {
+            cptLockService.lock(cptPlan, qa, lockPlan);
+        }
+        return qa;
     }
 
     private QaBizObject toBiz(Unit unit, QuestionAnswer old, QaRequest req) {
@@ -140,6 +157,7 @@ public class QaService implements AuditTargetHandler {
         qa = repository.save(qa);
         submitAudit(qa);
         opLog.log(qa.getAccountId(), "QA", qa.getId(), "CREATE", qa.getQuestion());
+        planFrontChainPublisher.publish(qa.getAccountId(), qa.getPlanId());
         return repository.findById(qa.getId()).orElse(null);
     }
 
@@ -158,6 +176,11 @@ public class QaService implements AuditTargetHandler {
         if (contentChanged) {
             contentChanged = !Objects.equals(biz.getQuestion(), qa.getQuestion()) || !Objects.equals(biz.getAnswer(), qa.getAnswer());
         }
+        // CPT 问题改标题：重新检查并锁定时段（订单时段 + 补量时段，去掉已过去的日期）
+        Plan cptPlan = contentChanged && !Objects.equals(biz.getQuestion(), qa.getQuestion())
+                ? cptLockService.cptPlanOf(qa.getPlanId()) : null;
+        CptQuestionLockService.LockPlan lockPlan = cptPlan == null ? null
+                : cptLockService.check(cptPlan, qa.getId(), biz.getQuestion(), Boolean.TRUE.equals(req.getIgnoreConflict()));
         qa.setBid(req.getBid());
         if (contentChanged) {
             qa.setQuestion(biz.getQuestion());
@@ -168,10 +191,14 @@ public class QaService implements AuditTargetHandler {
             qa.setRejectReason(null);
         }
         qa = repository.save(qa);
+        if (lockPlan != null) {
+            cptLockService.lock(cptPlan, qa, lockPlan);
+        }
         if (contentChanged) {
             submitAudit(qa);
         }
         opLog.log(qa.getAccountId(), "QA", id, contentChanged ? "UPDATE_CONTENT" : "UPDATE_BID", req);
+        planFrontChainPublisher.publish(qa.getAccountId(), qa.getPlanId());
         return repository.findById(id).orElse(null);
     }
 
@@ -181,6 +208,7 @@ public class QaService implements AuditTargetHandler {
         qa.setStatus(status);
         qa = repository.save(qa);
         opLog.log(qa.getAccountId(), "QA", id, status == RunStatus.ACTIVE ? "ENABLE" : "PAUSE", null);
+        planFrontChainPublisher.publish(qa.getAccountId(), qa.getPlanId());
         return qa;
     }
 
@@ -189,6 +217,10 @@ public class QaService implements AuditTargetHandler {
         QuestionAnswer qa = guard.qa(id);
         repository.delete(qa);
         opLog.log(qa.getAccountId(), "QA", id, "DELETE", qa.getQuestion());
+        qaMediaSyncService.syncDeleted(qa);
+        // 释放 CPT 问题锁定的时段
+        cptLockService.release(id);
+        planFrontChainPublisher.publish(qa.getAccountId(), qa.getPlanId());
     }
 
     private void submitAudit(QuestionAnswer qa) {
@@ -207,6 +239,10 @@ public class QaService implements AuditTargetHandler {
     @Transactional
     public ExcelImportResult importExcel(Long unitId, InputStream in) {
         Unit unit = guard.unit(unitId);
+        if (cptLockService.cptPlanOf(unit.getPlanId()) != null) {
+            // [I] CPT 问题逐条锁定时段并受订单问题数限制，不走批量上传
+            throw BizException.badRequest("CPT 计划不支持 Excel 批量上传，请逐条新建问题");
+        }
         ExcelImportResult result = new ExcelImportResult();
         DataFormatter fmt = new DataFormatter();
         try (Workbook wb = WorkbookFactory.create(in)) {
@@ -289,10 +325,17 @@ public class QaService implements AuditTargetHandler {
         if (qa != null && Objects.equals(qa.getAuditVersion(), task.getTargetVersion())) {
             qa.setAuditStatus(AuditStatus.APPROVED);
             qa.setRejectReason(null);
+            // 发布到知识媒体（宝宝知道），首次通过回填 qid
+            qaMediaSyncService.syncApproved(qa);
             repository.save(qa);
             // 审核通过后异步计算质量分（事务提交后执行）
             eventPublisher.publishEvent(UpdateQaQualityEvent.builder().qaIds(List.of(qa.getId())).build());
         }
+    }
+
+    @Override
+    public Long planIdOf(AuditTask task) {
+        return repository.findById(task.getTargetId()).map(QuestionAnswer::getPlanId).orElse(null);
     }
 
     @Override

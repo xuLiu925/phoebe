@@ -20,6 +20,7 @@ import com.rebuild.phoebe.domain.repository.AccountRepository;
 import com.rebuild.phoebe.domain.repository.MiddlePageRepository;
 import com.rebuild.phoebe.domain.repository.MiddlePageVersionRepository;
 import com.rebuild.phoebe.domain.middlepage.PageContent;
+import com.rebuild.phoebe.domain.service.frontchain.PlanFrontChainPublisher;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -56,6 +57,7 @@ public class MiddlePageService implements AuditTargetHandler {
     private final ContentChecker checker;
     private final AuditService auditService;
     private final OpLogService opLog;
+    private final PlanFrontChainPublisher planFrontChainPublisher;
     private final ObjectMapper objectMapper;
 
     public List<MiddlePageView> listByPlan(Long planId) {
@@ -239,6 +241,7 @@ public class MiddlePageService implements AuditTargetHandler {
         page.setEnabled(true);
         page = pageRepository.save(page);
         opLog.log(page.getAccountId(), "MIDDLE_PAGE", id, "ENABLE", null);
+        planFrontChainPublisher.publish(page.getAccountId(), page.getPlanId());
         return view(page);
     }
 
@@ -248,6 +251,7 @@ public class MiddlePageService implements AuditTargetHandler {
         page.setEnabled(false);
         page = pageRepository.save(page);
         opLog.log(page.getAccountId(), "MIDDLE_PAGE", id, "DISABLE", null);
+        planFrontChainPublisher.publish(page.getAccountId(), page.getPlanId());
         return view(page);
     }
 
@@ -259,6 +263,7 @@ public class MiddlePageService implements AuditTargetHandler {
         }
         pageRepository.delete(page);
         opLog.log(page.getAccountId(), "MIDDLE_PAGE", id, "DELETE", page.getName());
+        planFrontChainPublisher.publish(page.getAccountId(), page.getPlanId());
     }
 
     public List<MiddlePageVersion> versions(Long id) {
@@ -470,14 +475,32 @@ public class MiddlePageService implements AuditTargetHandler {
     }
 
     @Override
+    public Long planIdOf(AuditTask task) {
+        return versionRepository.findById(task.getTargetId())
+                .flatMap(v -> pageRepository.findById(v.getPageId()))
+                .map(MiddlePage::getPlanId).orElse(null);
+    }
+
+    /** 审核拒绝；巡审可以拒绝已上线的版本，线上版本被拒后该中间页下线（不再有效）。 */
+    @Override
     public void onRejected(AuditTask task, String reason) {
         MiddlePageVersion v = versionRepository.findById(task.getTargetId()).orElse(null);
-        if (v == null || v.getAuditStatus() != AuditStatus.PENDING) {
+        boolean patrol = task.getAuditMode() == com.rebuild.phoebe.domain.enums.AuditMode.PATROL;
+        if (v == null || !(v.getAuditStatus() == AuditStatus.PENDING
+                || patrol && v.getAuditStatus() == AuditStatus.APPROVED)) {
             return;
         }
         v.setAuditStatus(AuditStatus.REJECTED);
         v.setRejectReason(reason);
         v.setAuditedAt(LocalDateTime.now());
         versionRepository.save(v);
+        if (patrol) {
+            pageRepository.findById(v.getPageId())
+                    .filter(page -> v.getId().equals(page.getOnlineVersionId()))
+                    .ifPresent(page -> {
+                        page.setOnlineVersionId(null);
+                        pageRepository.save(page);
+                    });
+        }
     }
 }

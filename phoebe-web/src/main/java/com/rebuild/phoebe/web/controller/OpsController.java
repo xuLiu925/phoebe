@@ -85,6 +85,18 @@ public class OpsController {
         return Result.ok(auditService.approve(id, req == null ? null : req.reason()));
     }
 
+    @Operation(summary = "巡审：对审核通过的物料复查拒绝（物料下线）；TASK 模式下由 auditNotifyTask PATROL 回写")
+    @PostMapping("/audit/tasks/{id}/patrol-reject")
+    public Result<AuditTask> patrolReject(@PathVariable Long id, @RequestBody AuditDecision req) {
+        return Result.ok(auditService.patrolReject(id, req.reason()));
+    }
+
+    @Operation(summary = "审核结果（审核系统产出，最近 100 条）：completed=0 表示尚未回写")
+    @GetMapping("/audit/results")
+    public Result<List<com.rebuild.phoebe.domain.entity.AuditResult>> auditResults() {
+        return Result.ok(auditService.recentResults());
+    }
+
     @PostMapping("/audit/tasks/{id}/reject")
     public Result<AuditTask> reject(@PathVariable Long id, @RequestBody AuditDecision req) {
         return Result.ok(auditService.reject(id, req.reason()));

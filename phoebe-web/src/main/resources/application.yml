@@ -52,6 +52,8 @@ phoebe:
   seed-demo-stats: true
   audit:
     auto-approve: false
+    # SYNC：审核后立即回写（默认）；TASK：与原项目一致，由定时任务 auditNotifyTask 回写
+    writeback-mode: SYNC
   # 业务规则（来源与证据等级见 PhoebeRules.java 与 docs/03-差异与不确定性清单.md）
   rules:
     max-plans-per-account: 100
@@ -85,6 +87,14 @@ phoebe:
       mail-from: phoebe-noreply@example.com
       pm-emails: pm@example.com
       extra-emails:
+  # 宝宝知道问答发布（mock=true 时返回模拟问题 id，不发请求）
+  baobao:
+    mock: true
+    host: ${PHOEBE_BAOBAO_HOST:}
+    path: ${PHOEBE_BAOBAO_PATH:}
+    cm: 0
+    name: 知识营销
+    uid: ""
   # CPT 包词（定价与期限规则为示例 [U]）
   cpt:
     base-daily-price: 100
@@ -92,6 +102,9 @@ phoebe:
     min-daily-price: 50
     max-daily-price: 3000
     max-days: 90
+    # CPT 售卖套餐（询价单流程）：默认套餐见 CptSalesProperties，可在此覆盖 packages [U]
+    sales:
+      max-supplement-days: 30
 
 logging:
   level:

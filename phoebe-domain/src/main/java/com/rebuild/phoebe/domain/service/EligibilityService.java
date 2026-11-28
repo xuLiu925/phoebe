@@ -33,6 +33,9 @@ public class EligibilityService {
     private final AccountRepository accountRepository;
     private final MiddlePageRepository middlePageRepository;
     private final StatService statService;
+    private final com.rebuild.phoebe.domain.repository.UnitRepository unitRepository;
+    private final com.rebuild.phoebe.domain.repository.QuestionAnswerRepository qaRepository;
+    private final com.rebuild.phoebe.domain.repository.CptSalesOrderRepository cptSalesOrderRepository;
 
     /** 计划层面的不可投放原因；空列表 = 计划可投放。 */
     @Evidence(level = EvidenceLevel.PUBLIC, source = "A,B")
@@ -63,6 +66,39 @@ public class EligibilityService {
         }
         if (enabledValidPage(plan.getId()) == null) {
             reasons.add("无启用且审核通过的中间页");
+        }
+        return reasons;
+    }
+
+    /**
+     * 前链（物料链路）不可投放原因：账户停用、计划暂停、没有启用且有效的中间页、没有可投放的问答。
+     * 不含余额、预算、投放时段这类运行时条件。CPT 计划的问答只通过 CPT 订单展现，同样要求物料完整。
+     */
+    public List<String> frontChainBlockers(Plan plan) {
+        List<String> reasons = new ArrayList<>();
+        Account account = accountRepository.findById(plan.getAccountId()).orElse(null);
+        if (account == null || account.getStatus() != AccountStatus.ACTIVE) {
+            reasons.add("账户已停用");
+        }
+        if (plan.getStatus() != RunStatus.ACTIVE) {
+            reasons.add("计划已暂停");
+        }
+        if (enabledValidPage(plan.getId()) == null) {
+            reasons.add("无启用且审核通过的中间页");
+        }
+        if (plan.getPlanType() == com.rebuild.phoebe.domain.enums.PlanType.CPT) {
+            com.rebuild.phoebe.domain.entity.CptSalesOrder order = plan.getCptOrderId() == null ? null
+                    : cptSalesOrderRepository.findById(plan.getCptOrderId()).orElse(null);
+            if (order == null || order.getStatus() == com.rebuild.phoebe.domain.enums.CptOrderStatus.OFFLINE) {
+                reasons.add("CPT 订单已下线");
+            }
+        }
+        java.util.Map<Long, Unit> units = unitRepository.findByPlanId(plan.getId()).stream()
+                .collect(java.util.stream.Collectors.toMap(Unit::getId, u -> u));
+        boolean hasServableQa = qaRepository.findByPlanId(plan.getId()).stream()
+                .anyMatch(qa -> qaBlockers(qa, units.get(qa.getUnitId())).isEmpty());
+        if (!hasServableQa) {
+            reasons.add("没有审核通过且启用的问答");
         }
         return reasons;
     }
