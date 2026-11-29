@@ -13,4 +13,6 @@ public class QaAttachInfo {
     private Integer quality;
     private String qualityReason;
     private LocalDateTime qualityTime;
+    /** 复制来源问答 id（原项目 CpcIdeaAttachInfo.copyFromIdeaId），用于过滤已经复制过的物料。 */
+    private Long copyFromQaId;
 }

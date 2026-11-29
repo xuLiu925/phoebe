@@ -76,6 +76,9 @@ phoebe:
     ad-slots: 2
   # 运行模式：web（默认）/ task（由 application-task.yml 设置）
   env: web
+  # 接口来源检查：允许的 Referer 前缀，逗号分隔；为空不检查（原项目 RefererInterceptor）
+  web:
+    access-referers: ${PHOEBE_ACCESS_REFERERS:}
   # 告警：落库 pb_alert；配置 webhook 后同时推送机器人（钉钉/飞书/企业微信等通用文本消息）
   alert:
     webhook-url: ${PHOEBE_ALERT_WEBHOOK:}

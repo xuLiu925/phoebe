@@ -9,5 +9,7 @@ public enum WhiteListType {
     /** CPT 短词白名单：长度不足的词，在名单内仍可售卖。 */
     CPT_SHORT_KEYWORD_WHITE,
     /** 冲突通知需要额外抄送的重点账户。 */
-    CPT_NOTIFY_ACCOUNT_IDS
+    CPT_NOTIFY_ACCOUNT_IDS,
+    /** CPM 投放白名单：账户在名单内才能新建 CPM 计划（原项目 CPM_WHITE_ACCOUNT）。 */
+    CPM_WHITE_ACCOUNT
 }

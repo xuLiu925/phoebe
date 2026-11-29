@@ -51,12 +51,56 @@ public final class TextRules {
         return s != null && CONSECUTIVE_PUNCT.matcher(s).find();
     }
 
-    /** 包断词归一化：去掉标点、符号、空白并转小写（与 CPT 订单 keyword_norm 一致）。 */
+    /**
+     * 包断词归一化：去掉标点、符号、各种空白（含不间断空格、全角空格）并转小写（与 CPT 订单 keyword_norm 一致）。
+     * 原写法 \\s 匹配不到不间断空格（U+00A0），带与不带它的同一个词会被当成两个词。
+     */
     public static String normalizeKeyword(String s) {
         if (s == null) {
             return "";
         }
-        return s.replaceAll("[\\p{P}\\p{S}\\s]", "").toLowerCase();
+        return s.replaceAll("[\\p{P}\\p{S}\\p{Z}\\s]", "").toLowerCase();
+    }
+
+    /**
+     * 空格规范化：不间断空格（U+00A0 等）、全角空格（U+3000）换成半角空格并去掉首尾空白。
+     * 对应原项目线上问题：问题里带不间断空格，转 GBK 失败，被误判成短词。
+     */
+    public static String normalizeSpaces(String s) {
+        if (s == null) {
+            return null;
+        }
+        return s.replace('\u00A0', ' ').replace('\u2007', ' ').replace('\u202F', ' ').replace('\u3000', ' ').trim();
+    }
+
+    private static final java.nio.charset.Charset GBK = java.nio.charset.Charset.forName("GBK");
+
+    /** 第一个无法用 GBK 表示的字符位置；全部可以表示返回 -1。 */
+    public static int firstNonGbkChar(String s) {
+        if (s == null) {
+            return -1;
+        }
+        java.nio.charset.CharsetEncoder encoder = GBK.newEncoder();
+        for (int i = 0; i < s.length(); ) {
+            int cp = s.codePointAt(i);
+            if (!encoder.canEncode(new String(Character.toChars(cp)))) {
+                return i;
+            }
+            i += Character.charCount(cp);
+        }
+        return -1;
+    }
+
+    /** GBK 字节数（汉字 2 字节）；包含无法用 GBK 表示的字符时抛 IllegalArgumentException（不再按“?”计 1 字节）。 */
+    public static int gbkLength(String s) {
+        if (s == null) {
+            return 0;
+        }
+        int bad = firstNonGbkChar(s);
+        if (bad >= 0) {
+            throw new IllegalArgumentException(String.format("illegal char U+%04X", s.codePointAt(bad)));
+        }
+        return s.getBytes(GBK).length;
     }
 
     /** 去掉富文本 HTML 标签，用于答案字数统计。 */

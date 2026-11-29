@@ -276,7 +276,7 @@ CREATE TABLE IF NOT EXISTS pb_impression_log (
     charge_price    DECIMAL(8, 2) NOT NULL COMMENT '若被点击时的计费价（二价）',
     quality_score   DECIMAL(6, 3) NOT NULL,
     match_type      VARCHAR(16)  NOT NULL COMMENT 'EXACT/PHRASE/SUBSCRIBE/SIMILAR/CPT',
-    billing_type    VARCHAR(8)   NOT NULL DEFAULT 'CPC' COMMENT 'CPC 竞价 / CPT 包词 [C]',
+    billing_type    VARCHAR(8)   NOT NULL DEFAULT 'CPC' COMMENT 'CPC 竞价 / CPM 千次展现 / CPT 包词',
     cpt_order_id    BIGINT       COMMENT 'CPT 展现对应的订单',
     clicked         TINYINT      NOT NULL DEFAULT 0,
     created_at      DATETIME,
@@ -538,7 +538,10 @@ CREATE TABLE IF NOT EXISTS pb_cpt_ask_order (
     idea_limit_size  INT            NOT NULL COMMENT '每份可建问题数',
     effect_date      DATE           NOT NULL,
     expire_date      DATE           NOT NULL,
-    unit_price       DECIMAL(12, 2) NOT NULL COMMENT '每份价格',
+    unit_price       DECIMAL(12, 2) NOT NULL COMMENT '每份价格（优惠后）',
+    original_unit_price DECIMAL(12, 2) COMMENT '套餐原价（每份）',
+    promotion_id     BIGINT         COMMENT '使用的限时优惠',
+    promotion_title  VARCHAR(128),
     total_price      DECIMAL(12, 2) NOT NULL,
     sales_email      VARCHAR(128)   COMMENT '销售邮箱（华表冲突巡检邮件抄送）',
     remark           VARCHAR(255),
@@ -571,4 +574,40 @@ CREATE TABLE IF NOT EXISTS pb_cpt_sales_order (
     updater          VARCHAR(64),
     KEY idx_so_account (account_id),
     KEY idx_so_ask (ask_order_id)
+);
+
+-- CPM 计费累计：展现计费不足 0.01 元的部分先累计，满一分再扣（重建实现 [I]）
+CREATE TABLE IF NOT EXISTS pb_cpm_accrual (
+    id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+    account_id       BIGINT         NOT NULL,
+    plan_id          BIGINT         NOT NULL,
+    qa_id            BIGINT         NOT NULL,
+    impressions      BIGINT         NOT NULL DEFAULT 0 COMMENT '累计计费展现数',
+    pending_amount   DECIMAL(14, 6) NOT NULL DEFAULT 0 COMMENT '未结算金额（不足 0.01 元）',
+    settled_amount   DECIMAL(14, 2) NOT NULL DEFAULT 0 COMMENT '已扣费金额',
+    created_at       DATETIME,
+    updated_at       DATETIME,
+    version          INT          NOT NULL DEFAULT 0,
+    creator          VARCHAR(64),
+    updater          VARCHAR(64),
+    UNIQUE KEY uk_cpm_qa (qa_id)
+);
+
+-- CPT 限时优惠（对应原项目 table_cpt_promotion）
+CREATE TABLE IF NOT EXISTS pb_cpt_promotion (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    package_code  VARCHAR(32)   NOT NULL COMMENT '套餐编码（原项目子资源 id）',
+    title         VARCHAR(128)  NOT NULL DEFAULT '' COMMENT '优惠提示信息',
+    discount      VARCHAR(512)  NOT NULL DEFAULT '' COMMENT '优惠具体配置 JSON',
+    effect_time   DATETIME      NOT NULL COMMENT '生效时间',
+    expire_time   DATETIME      NOT NULL COMMENT '失效时间',
+    status        TINYINT(1)    NOT NULL DEFAULT 1 COMMENT '是否生效',
+    hidden        TINYINT(1)    NOT NULL DEFAULT 0 COMMENT '隐藏（不对外披露）',
+    promo_order   INT           NOT NULL DEFAULT 0 COMMENT '优惠优先级（原项目字段 order）',
+    created_at    DATETIME,
+    updated_at    DATETIME,
+    version       INT          NOT NULL DEFAULT 0,
+    creator       VARCHAR(64),
+    updater       VARCHAR(64),
+    KEY idx_promo_package (package_code)
 );

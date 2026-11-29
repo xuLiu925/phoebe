@@ -11,6 +11,8 @@ import java.math.BigDecimal;
 public class SimulatorProperties {
     /** 无竞争者时的底价 / 最低计费价。 */
     private BigDecimal minPrice = new BigDecimal("0.30");
+    /** CPM 无竞争者时的千次展现底价（与 CPM 最低出价一致）[U]。 */
+    private BigDecimal cpmMinPrice = new BigDecimal("5.00");
     /** 质量度基准点击率（点击调权 [P:B]，算法 [I]）。 */
     private double baseCtr = 0.05;
     /** 平滑样本量。 */

@@ -20,6 +20,9 @@ public class PhoebeRules {
     @Evidence(level = EvidenceLevel.PUBLIC, source = "B", note = "一个账户下最多有100个计划")
     private int maxPlansPerAccount = 100;
 
+    @Evidence(level = EvidenceLevel.CONFIRMED, note = "原项目内部账户（INNER_USER）不受计划数量限制；账户 id 为配置项")
+    private List<Long> innerAccountIds = new ArrayList<>();
+
     @Evidence(level = EvidenceLevel.PUBLIC, source = "B", note = "一个计划下最多有100个单元")
     private int maxUnitsPerPlan = 100;
 
@@ -61,6 +64,9 @@ public class PhoebeRules {
 
     @Evidence(level = EvidenceLevel.CONFIRMED, note = "原项目 CPM 计划的最低出价与 CPC 不同；数值 [U]（CPM 为千次展现价）")
     private BigDecimal cpmBidMin = new BigDecimal("5.00");
+
+    @Evidence(level = EvidenceLevel.CONFIRMED, note = "CPM 计划移动出价比例固定为常量、不校验比例；常量值未知，取 1.00 [U]")
+    private BigDecimal cpmFixedWiseRatio = new BigDecimal("1.00");
 
     public BigDecimal bidMinOf(com.rebuild.phoebe.domain.enums.PlanType planType) {
         return planType == com.rebuild.phoebe.domain.enums.PlanType.CPM ? cpmBidMin : bidMin;

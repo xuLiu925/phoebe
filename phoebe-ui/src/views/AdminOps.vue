@@ -77,6 +77,7 @@
             <el-option label="华表账户黑名单（值=账户ID）" value="HUABIAO_USER_ID_BLACKLIST" />
             <el-option label="CPT 短词白名单（值=词）" value="CPT_SHORT_KEYWORD_WHITE" />
             <el-option label="冲突邮件额外抄送账户（值=账户ID）" value="CPT_NOTIFY_ACCOUNT_IDS" />
+            <el-option label="CPM 投放白名单（值=账户ID）" value="CPM_WHITE_ACCOUNT" />
           </el-select>
           <el-input v-model="l.value" placeholder="值" style="width:160px" />
           <el-input v-model="l.remark" placeholder="备注" style="width:180px" />
@@ -104,6 +105,32 @@
           <el-table-column label="操作" width="80"><template #default="{ row }"><el-button link type="danger" @click="del('/admin/huabiao-occupations/' + row.id)">删除</el-button></template></el-table-column>
         </el-table>
       </el-tab-pane>
+      <el-tab-pane label="CPT 限时优惠" name="promotions">
+        <p class="muted">对应原项目“限时优惠”：按套餐配置，开关打开且在有效期内才生效；隐藏的优惠不对广告主披露，只能由销售在询价单上指定。录入询价单时未指定优惠，自动使用优先级最高的未隐藏优惠。</p>
+        <div class="pb-toolbar">
+          <el-select v-model="pm.packageCode" placeholder="套餐" style="width:180px">
+            <el-option v-for="p in packages" :key="p.code" :label="p.name" :value="p.code" />
+          </el-select>
+          <el-input v-model="pm.title" placeholder="优惠提示信息" style="width:170px" />
+          <el-select v-model="pm.type" style="width:100px"><el-option label="打折" value="RATE" /><el-option label="每份立减" value="MINUS" /></el-select>
+          <el-input-number v-model="pm.value" :min="0.01" :step="pm.type === 'RATE' ? 0.05 : 50" :precision="2" :controls="false" style="width:90px"
+            :placeholder="pm.type === 'RATE' ? '0.9=九折' : '金额'" />
+          <el-date-picker v-model="pm.range" type="datetimerange" value-format="YYYY-MM-DDTHH:mm:ss" range-separator="~" style="width:330px" />
+          <el-input-number v-model="pm.promoOrder" :min="0" :controls="false" placeholder="优先级" style="width:70px" />
+          <el-checkbox v-model="pm.hidden">隐藏</el-checkbox>
+          <el-button type="primary" @click="addPromotion">添加</el-button>
+        </div>
+        <el-table :data="promotions" border size="small">
+          <el-table-column prop="id" label="ID" width="50" />
+          <el-table-column label="套餐" min-width="140"><template #default="{ row }">{{ packages.find(p => p.code === row.packageCode)?.name || row.packageCode }}</template></el-table-column>
+          <el-table-column prop="title" label="优惠提示" min-width="150" />
+          <el-table-column prop="discount" label="优惠配置" min-width="170" />
+          <el-table-column label="有效期" min-width="290"><template #default="{ row }">{{ row.effectTime?.replace('T', ' ').slice(0, 19) }} ~ {{ row.expireTime?.replace('T', ' ').slice(0, 19) }}</template></el-table-column>
+          <el-table-column prop="promoOrder" label="优先级" width="64" />
+          <el-table-column label="隐藏" width="56"><template #default="{ row }">{{ row.hidden ? '是' : '否' }}</template></el-table-column>
+          <el-table-column label="开关" width="70"><template #default="{ row }"><el-switch :model-value="row.status" @change="v => togglePromotion(row, v)" /></template></el-table-column>
+        </el-table>
+      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
@@ -128,6 +155,9 @@ const occupations = ref([])
 const w = reactive({ word: '', type: 'HUABIAO', remark: '' })
 const l = reactive({ type: 'HUABIAO_USER_ID_BLACKLIST', value: '', remark: '' })
 const o = reactive({ word: '', range: null })
+const promotions = ref([])
+const packages = ref([])
+const pm = reactive({ packageCode: 'ZSYX_CPT_STANDARD', title: '', type: 'RATE', value: 0.9, range: null, promoOrder: 0, hidden: false })
 
 async function load() {
   if (tab.value === 'tasks') {
@@ -140,6 +170,10 @@ async function load() {
   else if (tab.value === 'words') words.value = await http.get('/admin/decision-words')
   else if (tab.value === 'lists') lists.value = await http.get('/admin/white-list')
   else if (tab.value === 'occupations') occupations.value = await http.get('/admin/huabiao-occupations')
+  else if (tab.value === 'promotions') {
+    if (!packages.value.length) packages.value = await http.get('/cpt/sales/packages')
+    promotions.value = await http.get('/admin/cpt-promotions')
+  }
 }
 async function runTask(row) {
   await ElMessageBox.confirm(`执行任务 ${row.name}？`, '确认', { type: 'warning' })
@@ -163,6 +197,15 @@ async function del(url) {
 async function addOccupation() {
   if (!o.word || !o.range) return ElMessage.warning('请填写词和日期')
   await add('/admin/huabiao-occupations', { word: o.word, startDate: o.range[0], endDate: o.range[1] })
+}
+async function addPromotion() {
+  if (!pm.title || !pm.range) return ElMessage.warning('请填写优惠提示和有效期')
+  await add('/admin/cpt-promotions', { packageCode: pm.packageCode, title: pm.title, discount: JSON.stringify({ type: pm.type, value: pm.value }),
+    effectTime: pm.range[0], expireTime: pm.range[1], promoOrder: pm.promoOrder, hidden: pm.hidden })
+}
+async function togglePromotion(row, v) {
+  await http.post(`/admin/cpt-promotions/${row.id}/status`, null, { params: { status: v } })
+  load()
 }
 onMounted(load)
 </script>

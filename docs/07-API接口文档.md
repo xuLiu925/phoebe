@@ -152,7 +152,7 @@
 | GET | `/cpt/quote?keyword=&startDate=&endDate=` | 询价：`{keyword, days, dailyPrice, total, monthlyPv, available, partial, availableRanges, availableDays, availableTotal, blockReason, conflictNotes, conflicts:[{from, to, mine}]}`，不透露其他广告主 |
 | GET | `/cpt/orders` | 当前账户订单（含 `phase` 待开始/投放中/已结束/已取消、`question`、`impressions`、`clicks`） |
 | POST | `/cpt/orders` | 下单 `{qaId, keyword, startDate, endDate, ignoreConflict}`：返回订单数组。部分冲突时不带 `ignoreConflict` 返回 409 并列出冲突时段；`ignoreConflict=true` 只购买可用日期（每段连续日期一个订单，按可用天数扣款）。黑名单、整段冲突 409，余额不足 402 |
-| POST | `/cpt/tool/sales/question/list` | 可售卖词查询 `{questionText, startTime, endTime}`：每个词返回 `isConflict`、`isConflictWithHuabiao`、`huabiaoConflictIntervals`、`timeRange`（可售时段）、`isHitAccountBlackList`、`isHitQueryBlackList`、`blackKeywords`、`isNotShortKeywordsWhite` |
+| POST | `/cpt/tool/sales/question/list` | 可售卖词查询 `{questionText, startTime, endTime}`：每个词返回 `isConflict`、`isConflictWithHuabiao`、`huabiaoConflictIntervals`、`timeRange`（可售时段）、`isHitAccountBlackList`、`isHitQueryBlackList`、`blackKeywords`、`isNotShortKeywordsWhite`、`hasIllegalChar`（含 GBK 无法表示的字符，不可售） |
 | POST | `/cpt/orders/{id}/cancel` | 取消：开始前全额退；投放中退明天起天数 |
 | GET | `/cpt/report?from=&to=` | CPT 报告：按订单统计时间范围内的展现、点击、实付 |
 
@@ -161,8 +161,11 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/cpt/sales/packages` | 售卖套餐：`[{code, name, periods:[{days, ideaLimitSize, price}]}]` |
+| POST | `/plans/{planId}/qas/copy` | 复制问答到本计划 `{sourcePlanId, qaIds?, auditStatuses?, runStatuses?}`（qaIds 为空复制全部；状态列表为空不限）→ `{unitId, successNumber, failNumber, skippedNumber, fail:[{copyFromQaId, question, reason}], successQaIds:{原id: 新id}}` |
+| POST | `/plans/{planId}/qas/move` | 转移 CPT 问答到本计划（两个计划都必须是 CPT），返回同上；成功的来源问答被删除 |
+| GET | `/cpt/sales/promotions?packageCode=` | 套餐当前有效的限时优惠（按优先级排序；隐藏的只对管理员返回） |
 | GET | `/cpt/sales/ask-orders` | 询价单列表（广告主看自己的；管理员未代登录看全部），状态 ASKING/ORDERED/CANCELED/REFUND |
-| POST | `/cpt/sales/ask-orders` | 管理员录入 `{accountId, packageCode, periodDays, copies, effectDate, salesEmail, remark}`；结束日期 = 开始日期 + 周期天数 − 1，总价 = 每份价格 × 份数 |
+| POST | `/cpt/sales/ask-orders` | 管理员录入 `{accountId, packageCode, periodDays, copies, effectDate, salesEmail, remark, promotionId?}`；未指定优惠时自动使用优先级最高的公开优惠，返回 `originalUnitPrice`、`unitPrice`、`promotionTitle`；结束日期 = 开始日期 + 周期天数 − 1，总价 = 每份价格 × 份数 |
 | POST | `/cpt/sales/ask-orders/{id}/cancel` | 管理员作废待确认的询价单 |
 | POST | `/cpt/sales/ask-orders/{id}/confirm` | 广告主确认：从余额扣款，生成订单（开始日期在今天之后为 WAIT_ONLINE，否则 ONLINE）；余额不足 402 |
 | GET | `/cpt/sales/orders` | 订单列表：含 `ideaLimit`、`ideaCount`、`planId`、`planName`、`packageName`；查询前刷新状态 |
@@ -172,7 +175,7 @@
 
 新建 CPT 计划时必须带 `askOrderId`（已确认的询价单），计划返回 `cptAskOrderId`、`cptOrderId`、`onlineDate`、`offlineDate`；一个订单只能绑定一个计划。CPT 计划下新建问题、修改问题标题时，问题标题锁定订单时段（含补量），部分冲突返回 409，请求带 `ignoreConflict: true` 只锁定可用日期；超过问题数上限 429。
 
-模拟检索 `/simulator/search` 的返回中：广告项带 `billingType`（CPC/CPT），命中 CPT 时 `cpt` 字段给出订单信息；点击返回带 `billingType`。
+模拟检索 `/simulator/search` 的返回中：广告项带 `billingType`（CPC/CPM/CPT），竞价明细每项带 `billingType` 和 `score`（eCPM），命中 CPT 时 `cpt` 字段给出订单信息；点击返回带 `billingType`。
 
 ## 运营后台：任务 / 告警 / 名单（ADMIN）
 | 方法 | 路径 | 说明 |
@@ -184,5 +187,7 @@
 | GET | `/admin/event-tracks` | 埋点事件（最近 100 条） |
 | GET | `/admin/mails` | 邮件发件箱 |
 | GET/POST/DELETE | `/admin/decision-words` | 华表关键词黑名单 `{word, type: HUABIAO/HUABIAO_LIKE, remark}` |
-| GET/POST/DELETE | `/admin/white-list` | 名单 `{type, value, remark}`，type：HUABIAO_USER_ID_BLACKLIST / CPT_SHORT_KEYWORD_WHITE / CPT_NOTIFY_ACCOUNT_IDS |
+| GET/POST | `/admin/cpt-promotions` | CPT 限时优惠列表 / 新建 `{packageCode, title, discount, effectTime, expireTime, hidden, promoOrder}` |
+| POST | `/admin/cpt-promotions/{id}/status?status=` | 开关优惠 |
+| GET/POST/DELETE | `/admin/white-list` | 名单 `{type, value, remark}`，type：HUABIAO_USER_ID_BLACKLIST / CPT_SHORT_KEYWORD_WHITE / CPT_NOTIFY_ACCOUNT_IDS / CPM_WHITE_ACCOUNT |
 | GET/POST/DELETE | `/admin/huabiao-occupations` | 品专华表已售排期（模拟外部资源系统）`{word, startDate, endDate, source}` |

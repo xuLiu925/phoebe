@@ -5,6 +5,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.domain.Sort;
 import java.util.ArrayList;
 import com.rebuild.phoebe.common.BizException;
+import com.rebuild.phoebe.domain.common.utils.JsonUtils;
 import com.rebuild.phoebe.common.Evidence;
 import com.rebuild.phoebe.common.EvidenceLevel;
 import com.rebuild.phoebe.domain.config.PhoebeRules;
@@ -50,6 +51,7 @@ import java.util.Objects;
  */
 @Service
 @RequiredArgsConstructor
+@lombok.extern.slf4j.Slf4j
 public class QaService implements AuditTargetHandler {
     private final QuestionAnswerRepository repository;
     private final PhoebeRules rules;
@@ -61,6 +63,7 @@ public class QaService implements AuditTargetHandler {
     private final com.rebuild.phoebe.domain.service.media.QaMediaSyncService qaMediaSyncService;
     private final ApplicationEventPublisher eventPublisher;
     private final com.rebuild.phoebe.domain.service.cpt.CptQuestionLockService cptLockService;
+    private final com.rebuild.phoebe.domain.repository.UnitRepository unitRepository;
 
     public List<QuestionAnswer> list(Long unitId, AuditStatus auditStatus, String keyword) {
         guard.unit(unitId);
@@ -143,7 +146,12 @@ public class QaService implements AuditTargetHandler {
     }
 
     private QuestionAnswer insert(QaBizObject biz) {
+        return insert(biz, null);
+    }
+
+    private QuestionAnswer insert(QaBizObject biz, String attachInfo) {
         QuestionAnswer qa = new QuestionAnswer();
+        qa.setAttachInfo(attachInfo);
         qa.setAccountId(biz.getAccountId());
         qa.setPlanId(biz.getPlanId());
         qa.setUnitId(biz.getUnitId());
@@ -228,6 +236,162 @@ public class QaService implements AuditTargetHandler {
         snapshot.put("question", qa.getQuestion());
         snapshot.put("answer", qa.getAnswer());
         auditService.submit(qa.getAccountId(), AuditTargetType.QA, qa.getId(), qa.getAuditVersion(), qa.getQuestion(), snapshot, List.of());
+    }
+
+    // ------------------------------------------------------------------ 复制 / 转移
+
+    /**
+     * 复制问答到另一个计划（对应原项目 copyIdea）：
+     * <ul>
+     *   <li>[C] 复制到目标计划下的第一个单元；问题、答案、出价沿用原问答，记录复制来源 copyFromQaId</li>
+     *   <li>[C] 过滤掉目标单元里已经复制过的问答（来源未删除时）</li>
+     *   <li>[C] 整批走问答过滤链，部分成功也复制；目标是 CPT 计划时锁定订单时段，不忽略冲突</li>
+     *   <li>[C] move=true 为转移（moveCptIdea）：复制时来源问题锁定的时段不算冲突，复制成功的来源问答随后删除</li>
+     *   <li>[I] 复制出的问答重新送审（原项目沿用原审核状态的细节未见）</li>
+     * </ul>
+     *
+     * @param qaIds 要复制的问答；为空则复制来源计划下全部问答
+     */
+    @Transactional
+    public com.rebuild.phoebe.domain.dto.QaCopyResult copyQas(Long targetPlanId, Long sourcePlanId, List<Long> qaIds, boolean move) {
+        return copyQas(targetPlanId, sourcePlanId, qaIds, null, null, move);
+    }
+
+    /** 正在转移问答的目标计划（原项目 Redis 锁 ZSYX_IDEA_MOVE_PREFIX + 计划 id）。 */
+    private static final java.util.Set<Long> MOVING_PLANS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * @param auditStatuses 只复制这些审核状态的问答（原项目 ideaAuditStatus），为空不限
+     * @param runStatuses   只复制这些启停状态的问答（原项目 ideaPauseStatus），为空不限
+     */
+    @Transactional
+    public com.rebuild.phoebe.domain.dto.QaCopyResult copyQas(Long targetPlanId, Long sourcePlanId, List<Long> qaIds,
+                                                              List<AuditStatus> auditStatuses, List<RunStatus> runStatuses, boolean move) {
+        if (!move) {
+            return doCopyQas(targetPlanId, sourcePlanId, qaIds, auditStatuses, runStatuses, false);
+        }
+        // 转移问答任务按目标计划加锁
+        if (!MOVING_PLANS.add(targetPlanId)) {
+            throw BizException.state("该计划正在转移问答，请稍后再试");
+        }
+        try {
+            if (qaIds == null || qaIds.isEmpty()) {
+                throw BizException.badRequest("问答不能为空");
+            }
+            return doCopyQas(targetPlanId, sourcePlanId, qaIds, auditStatuses, runStatuses, true);
+        } catch (BizException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.error("move qas failed, targetPlanId: {}, sourcePlanId: {}", targetPlanId, sourcePlanId, ex);
+            throw BizException.state("移动问答失败，请稍后再试");
+        } finally {
+            MOVING_PLANS.remove(targetPlanId);
+        }
+    }
+
+    private com.rebuild.phoebe.domain.dto.QaCopyResult doCopyQas(Long targetPlanId, Long sourcePlanId, List<Long> qaIds,
+                                                                 List<AuditStatus> auditStatuses, List<RunStatus> runStatuses, boolean move) {
+        com.rebuild.phoebe.domain.entity.Plan target = guard.plan(targetPlanId);
+        com.rebuild.phoebe.domain.entity.Plan source = guard.plan(sourcePlanId);
+        if (!Objects.equals(target.getAccountId(), source.getAccountId())) {
+            throw BizException.forbidden();
+        }
+        if (Objects.equals(targetPlanId, sourcePlanId)) {
+            throw BizException.badRequest("目标计划不能与来源计划相同");
+        }
+        if (move && (target.getPlanType() != com.rebuild.phoebe.domain.enums.PlanType.CPT
+                || source.getPlanType() != com.rebuild.phoebe.domain.enums.PlanType.CPT)) {
+            throw BizException.badRequest("转移只支持 CPT 计划之间的问答");
+        }
+        // 复制到第一个单元；转移到最新的单元（原项目 getLatestUnitByPlanId）
+        java.util.Comparator<Unit> byId = java.util.Comparator.comparing(Unit::getId);
+        List<Unit> targetUnits = unitRepository.findByPlanId(targetPlanId);
+        Unit toUnit = (move ? targetUnits.stream().max(byId) : targetUnits.stream().min(byId))
+                .orElseThrow(() -> BizException.state("复制到的计划下，没有单元"));
+        List<QuestionAnswer> fromQas = repository.findByPlanId(sourcePlanId).stream()
+                .filter(q -> qaIds == null || qaIds.isEmpty() || qaIds.contains(q.getId()))
+                .filter(q -> auditStatuses == null || auditStatuses.isEmpty() || auditStatuses.contains(q.getAuditStatus()))
+                .filter(q -> runStatuses == null || runStatuses.isEmpty() || runStatuses.contains(q.getStatus()))
+                .sorted(java.util.Comparator.comparing(QuestionAnswer::getId))
+                .collect(java.util.stream.Collectors.toList());
+
+        com.rebuild.phoebe.domain.dto.QaCopyResult result = new com.rebuild.phoebe.domain.dto.QaCopyResult();
+        result.setUnitId(toUnit.getId());
+        if (!move) {
+            // 过滤掉目标计划里已经复制过的物料
+            java.util.Set<Long> copiedIds = repository.findByPlanId(targetPlanId).stream()
+                    .map(q -> JsonUtils.fromJson(q.getAttachInfo(), com.rebuild.phoebe.domain.dto.QaAttachInfo.class))
+                    .filter(Objects::nonNull)
+                    .map(com.rebuild.phoebe.domain.dto.QaAttachInfo::getCopyFromQaId)
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+            int before = fromQas.size();
+            fromQas.removeIf(q -> copiedIds.contains(q.getId()));
+            result.setSkippedNumber(before - fromQas.size());
+        }
+
+        Map<Long, QaBizObject> bizObjects = new LinkedHashMap<>();
+        Map<Long, QuestionAnswer> index2From = new LinkedHashMap<>();
+        for (int i = 0; i < fromQas.size(); i++) {
+            QuestionAnswer from = fromQas.get(i);
+            QaRequest req = new QaRequest();
+            req.setQuestion(from.getQuestion());
+            req.setAnswer(from.getAnswer());
+            req.setBid(from.getBid());
+            req.setSource(from.getSource());
+            bizObjects.put((long) i, toBiz(toUnit, null, req));
+            index2From.put((long) i, from);
+        }
+        com.rebuild.phoebe.domain.entity.Plan cptPlan = cptLockService.cptPlanOf(targetPlanId);
+        Map<Long, CheckResult<QaBizObject>> checked = bizObjects.isEmpty() ? Map.of()
+                : qaCheckService.check(toUnit.getAccountId(), bizObjects);
+        List<Long> movedFromIds = new ArrayList<>();
+        for (Map.Entry<Long, CheckResult<QaBizObject>> e : checked.entrySet()) {
+            QuestionAnswer from = index2From.get(e.getKey());
+            CheckResult<QaBizObject> r = e.getValue();
+            if (!r.isPassed()) {
+                result.getFail().add(new com.rebuild.phoebe.domain.dto.QaCopyResult.Failed(from.getId(), from.getQuestion(), r.getError().getMsg()));
+                continue;
+            }
+            try {
+                CptQuestionLockService.LockPlan lockPlan = null;
+                if (cptPlan != null) {
+                    cptLockService.checkBeforeCreate(cptPlan, 1);
+                    lockPlan = cptLockService.check(cptPlan, null, r.getData().getQuestion(), false, move ? from.getId() : null);
+                }
+                com.rebuild.phoebe.domain.dto.QaAttachInfo info = new com.rebuild.phoebe.domain.dto.QaAttachInfo();
+                info.setCopyFromQaId(move ? null : from.getId());
+                QuestionAnswer created = insert(r.getData(), move ? null : JsonUtils.toJson(info));
+                if (lockPlan != null) {
+                    cptLockService.lock(cptPlan, created, lockPlan);
+                }
+                result.getSuccessQaIds().put(from.getId(), created.getId());
+                if (move) {
+                    movedFromIds.add(from.getId());
+                }
+            } catch (BizException ex) {
+                result.getFail().add(new com.rebuild.phoebe.domain.dto.QaCopyResult.Failed(from.getId(), from.getQuestion(), ex.getMessage()));
+            }
+        }
+        // 转移：删除复制成功的来源问答
+        for (Long fromId : movedFromIds) {
+            QuestionAnswer from = repository.findById(fromId).orElse(null);
+            if (from != null) {
+                cptLockService.release(fromId);
+                repository.delete(from);
+                qaMediaSyncService.syncDeleted(from);
+            }
+        }
+        result.setSuccessNumber(result.getSuccessQaIds().size());
+        result.setFailNumber(result.getFail().size());
+        opLog.log(target.getAccountId(), "QA", targetPlanId, move ? "MOVE" : "COPY",
+                (move ? "从计划#" : "复制计划#") + sourcePlanId + " 的问答：成功 " + result.getSuccessNumber()
+                        + "，失败 " + result.getFailNumber() + (move ? "" : "，已复制过跳过 " + result.getSkippedNumber()));
+        planFrontChainPublisher.publish(target.getAccountId(), targetPlanId);
+        if (move) {
+            planFrontChainPublisher.publish(source.getAccountId(), sourcePlanId);
+        }
+        return result;
     }
 
     // ------------------------------------------------------------------ Excel

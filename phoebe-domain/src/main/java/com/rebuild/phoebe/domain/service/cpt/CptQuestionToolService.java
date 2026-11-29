@@ -70,6 +70,8 @@ public class CptQuestionToolService {
         private List<String> blackKeywords = new ArrayList<>();
         /** 是短词且不在短词白名单（不可售）。 */
         private Boolean isNotShortKeywordsWhite;
+        /** 包含无法用 GBK 表示的字符（不能售卖，原项目曾误判成短词）。 */
+        private Boolean hasIllegalChar;
     }
 
     public List<CptQuestionCoverRangeVo> queryCptQuestionCoverRanges(Long accountId, String questionText,
@@ -82,7 +84,7 @@ public class CptQuestionToolService {
         }
         AtomicInteger counter = new AtomicInteger(0);
         List<CptQuestionCoverRangeVo> result = Arrays.stream(questionText.split(QUESTION_SPLITTER))
-                .map(String::trim)
+                .map(TextRules::normalizeSpaces)
                 .filter(StringUtils::isNotBlank)
                 .map(ZhConverterUtil::toSimple)
                 .distinct()
@@ -133,10 +135,11 @@ public class CptQuestionToolService {
                 q.getBlackKeywords().add(hitLike.get(t));
             }
             q.setIsHitQueryBlackList(hitEqual.getOrDefault(t, false) || hitLike.containsKey(t));
-            boolean isShortNotWhite = CptKeywordLengthFilter.lengthInBytes(t) < rules.getCptKeywordMinBytes()
-                    && !whiteValueSet.contains(t);
+            int bytes = CptKeywordLengthFilter.lengthInBytes(t);
+            q.setHasIllegalChar(bytes < 0);
+            boolean isShortNotWhite = bytes >= 0 && bytes < rules.getCptKeywordMinBytes() && !whiteValueSet.contains(t);
             q.setIsNotShortKeywordsWhite(isShortNotWhite);
-            boolean sellable = !isShortNotWhite && !userBlocked && !q.getIsHitQueryBlackList();
+            boolean sellable = bytes >= 0 && !isShortNotWhite && !userBlocked && !q.getIsHitQueryBlackList();
             q.setTimeRange(sellable ? CptDateRange.join(q.getAvailableRanges()).replace("，", ",") : "");
             if (!sellable) {
                 q.setAvailableRanges(new ArrayList<>());

@@ -31,6 +31,7 @@
             <div class="src">
               <template v-if="it.type === 'AD'">{{ it.advertiser }} · 企业回答 <span class="adtag">广告</span>
                 <el-tag v-if="it.billingType === 'CPT'" size="small" type="danger" effect="plain" style="margin-left:4px">CPT 包词</el-tag>
+                <el-tag v-else-if="it.billingType === 'CPM'" size="small" type="warning" effect="plain" style="margin-left:4px">CPM</el-tag>
                 <el-tag v-else size="small" effect="plain" style="margin-left:4px">CPC</el-tag></template>
               <template v-else>网友回答 · 模拟自然结果</template>
             </div>
@@ -48,16 +49,17 @@
           </el-descriptions>
         </div>
         <div class="pb-panel">
-          <div class="pb-panel-title">竞价明细 <span class="muted">得分 = 有效出价 × 质量度；计费 = 下一名得分 / 自身质量度 + 0.01</span></div>
+          <div class="pb-panel-title">竞价明细 <span class="muted">按千次展现收益 eCPM 排序：CPC = 出价 × 质量度 × 基准点击率 × 1000，CPM = 千次展现出价；CPC 计费 = 下一名 eCPM 折算单次点击价 + 0.01，CPM 计费 = 下一名 eCPM + 0.01（元/千次，按展现扣）</span></div>
           <el-table :data="r.auction" border>
             <el-table-column prop="rank" label="排名" width="50" />
             <el-table-column prop="accountName" label="广告主" width="110" />
             <el-table-column prop="question" label="问题" min-width="140" />
             <el-table-column label="匹配" width="72"><template #default="{ row }">{{ MATCH[row.matchType] }}</template></el-table-column>
             <el-table-column prop="bid" label="出价" width="56" />
+            <el-table-column label="计费" width="56"><template #default="{ row }">{{ row.billingType }}</template></el-table-column>
             <el-table-column prop="effectiveBid" label="有效出价" width="70" />
             <el-table-column prop="quality" label="质量度" width="62" />
-            <el-table-column label="得分" width="56"><template #default="{ row }">{{ row.score.toFixed(2) }}</template></el-table-column>
+            <el-table-column label="eCPM" width="64"><template #default="{ row }">{{ row.score.toFixed(2) }}</template></el-table-column>
             <el-table-column label="计费价" width="62"><template #default="{ row }">{{ row.chargePrice ?? '—' }}</template></el-table-column>
             <el-table-column label="结果" width="86"><template #default="{ row }"><span v-if="row.won" class="st-green">胜出展现</span><span v-else class="st-gray">{{ row.note || '未胜出' }}</span></template></el-table-column>
           </el-table>
@@ -78,6 +80,7 @@
       <div class="charge">
         <template v-if="clickRes?.duplicateClick">同一展现重复点击，不再计费</template>
         <template v-else-if="clickRes?.billingType === 'CPT'">CPT 包词广告：已按天预付，本次点击不扣费。中间页内点击同样不计费。</template>
+        <template v-else-if="clickRes?.billingType === 'CPM'">CPM 广告：已按千次展现计费（千次展现价 ¥{{ clickRes?.bidPrice }}），本次点击不扣费，广告主余额 ¥{{ clickRes?.balance }}。</template>
         <template v-else>问答入口点击计费 <b>¥{{ clickRes?.charged }}</b>（有效出价 ¥{{ clickRes?.bidPrice }}），广告主余额 ¥{{ clickRes?.balance }}。中间页内点击不计费。</template>
       </div>
       <PagePreview v-if="clickRes" :content="clickRes.middlePage.content" :device="clickRes.middlePage.device" :pc-style="clickRes.middlePage.pcStyle"

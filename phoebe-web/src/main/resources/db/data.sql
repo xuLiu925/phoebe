@@ -140,7 +140,13 @@ INSERT IGNORE INTO pb_decision_word (id, word, type, remark, deleted, created_at
 
 -- 名单（演示）：短词白名单
 INSERT IGNORE INTO pb_white_list (id, type, item_value, remark, deleted, created_at, updated_at) VALUES
-(1, 'CPT_SHORT_KEYWORD_WHITE', 'SK', '演示：短词白名单', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+(1, 'CPT_SHORT_KEYWORD_WHITE', 'SK', '演示：短词白名单', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+(2, 'CPM_WHITE_ACCOUNT', '1', '演示：青禾美妆开通 CPM 投放', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+
+-- CPT 限时优惠（演示）：标准包九折，30 天内有效；轻量包每份立减 100（隐藏，只能由销售指定）
+INSERT IGNORE INTO pb_cpt_promotion (id, package_code, title, discount, effect_time, expire_time, status, hidden, promo_order, created_at, updated_at) VALUES
+(1, 'ZSYX_CPT_STANDARD', '限时九折', '{"type":"RATE","value":0.9}', CURRENT_TIMESTAMP - INTERVAL '1' DAY, CURRENT_TIMESTAMP + INTERVAL '30' DAY, 1, 0, 10, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+(2, 'ZSYX_CPT_LITE', '大客户每份立减 100 元', '{"type":"MINUS","value":100}', CURRENT_TIMESTAMP - INTERVAL '1' DAY, CURRENT_TIMESTAMP + INTERVAL '30' DAY, 1, 1, 5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 -- 品专华表已售排期（演示）：“面霜”第 3~9 天已被买断
 INSERT IGNORE INTO pb_huabiao_occupation (id, word, start_date, end_date, source, created_at, updated_at) VALUES

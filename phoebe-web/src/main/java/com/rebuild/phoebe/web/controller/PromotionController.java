@@ -182,6 +182,23 @@ public class PromotionController {
         return Result.ok(qaService.importExcel(unitId, file.getInputStream()));
     }
 
+    public record CopyQaRequest(Long sourcePlanId, List<Long> qaIds,
+                                List<com.rebuild.phoebe.domain.enums.AuditStatus> auditStatuses,
+                                List<com.rebuild.phoebe.domain.enums.RunStatus> runStatuses) {
+    }
+
+    @Operation(summary = "复制问答到本计划（复制到第一个单元；已复制过的跳过；部分成功也复制）")
+    @PostMapping("/plans/{planId}/qas/copy")
+    public Result<com.rebuild.phoebe.domain.dto.QaCopyResult> copyQas(@PathVariable Long planId, @RequestBody CopyQaRequest req) {
+        return Result.ok(qaService.copyQas(planId, req.sourcePlanId(), req.qaIds(), req.auditStatuses(), req.runStatuses(), false));
+    }
+
+    @Operation(summary = "转移 CPT 问答到本计划（来源问题锁定的时段不算冲突，成功后删除来源问答）")
+    @PostMapping("/plans/{planId}/qas/move")
+    public Result<com.rebuild.phoebe.domain.dto.QaCopyResult> moveQas(@PathVariable Long planId, @RequestBody CopyQaRequest req) {
+        return Result.ok(qaService.copyQas(planId, req.sourcePlanId(), req.qaIds(), req.auditStatuses(), req.runStatuses(), true));
+    }
+
     @Operation(summary = "下载问答上传模板")
     @GetMapping("/qas/template")
     public ResponseEntity<byte[]> template() {

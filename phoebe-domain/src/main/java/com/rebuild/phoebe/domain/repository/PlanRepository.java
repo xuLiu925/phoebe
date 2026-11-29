@@ -15,6 +15,8 @@ public interface PlanRepository extends JpaRepository<Plan, Long>, JpaSpecificat
 
     long countByAccountId(Long accountId);
 
+    long countByAccountIdAndPlanType(Long accountId, com.rebuild.phoebe.domain.enums.PlanType planType);
+
     List<Plan> findByCptOrderId(Long cptOrderId);
 
     List<Plan> findByCptOrderIdIn(java.util.Collection<Long> cptOrderIds);

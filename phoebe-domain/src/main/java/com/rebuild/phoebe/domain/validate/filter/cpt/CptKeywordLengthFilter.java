@@ -1,5 +1,6 @@
 package com.rebuild.phoebe.domain.validate.filter.cpt;
 
+import com.rebuild.phoebe.common.TextRules;
 import com.rebuild.phoebe.domain.config.PhoebeRules;
 import com.rebuild.phoebe.domain.enums.WhiteListType;
 import com.rebuild.phoebe.domain.service.whitelist.WhiteListService;
@@ -29,7 +30,16 @@ public class CptKeywordLengthFilter extends AbstractCheckFilter<CptBizObject> {
     @Override
     public CheckResult<CptBizObject> check(Long userId, Long opUid, CptBizObject model) {
         CheckResult<CptBizObject> checkResult = CheckResult.of(model);
-        String keyword = model.getKeyword() == null ? "" : model.getKeyword().trim();
+        // 先把不间断空格、全角空格换成半角空格
+        String keyword = model.getKeyword() == null ? "" : TextRules.normalizeSpaces(model.getKeyword());
+        model.setKeyword(keyword);
+        // 无法用 GBK 表示的字符直接报错，不能按字节数误判成短词
+        int bad = TextRules.firstNonGbkChar(keyword);
+        if (bad >= 0) {
+            checkResult.setError(BizError.getBizError(ErrorCode.CPT_IDEA_ILLEGAL_CHAR,
+                    String.format("%s（第 %d 个字符 U+%04X）", ErrorCode.CPT_IDEA_ILLEGAL_CHAR.getMsg(), bad + 1, keyword.codePointAt(bad))));
+            return checkResult;
+        }
         if (lengthInBytes(keyword) < rules.getCptKeywordMinBytes()
                 && !whiteListService.isInWhiteList(keyword, WhiteListType.CPT_SHORT_KEYWORD_WHITE)) {
             checkResult.setError(BizError.getBizError(ErrorCode.CPT_IDEA_TITLE_LENGTH,
@@ -38,7 +48,11 @@ public class CptKeywordLengthFilter extends AbstractCheckFilter<CptBizObject> {
         return checkResult;
     }
 
+    /** GBK 字节数；包含无法表示的字符时返回 -1（调用方需单独处理，不能当成短词）。 */
     public static int lengthInBytes(String s) {
-        return s == null ? 0 : s.getBytes(GBK).length;
+        if (s == null) {
+            return 0;
+        }
+        return TextRules.firstNonGbkChar(s) >= 0 ? -1 : s.getBytes(GBK).length;
     }
 }

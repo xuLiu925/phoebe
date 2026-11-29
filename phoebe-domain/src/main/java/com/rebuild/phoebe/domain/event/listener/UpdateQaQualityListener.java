@@ -31,6 +31,16 @@ import java.util.Optional;
 @Slf4j
 @Service
 public class UpdateQaQualityListener {
+    static final long LOCK_MILLIS = 10_000;
+    static final long LOCK_WAIT_MILLIS = 100;
+    static final int MAX_RETRY = 3;
+
+    private record LockValue(String token, long expireAt) {
+    }
+
+    /** 单条问答的更新锁（原项目放在 Redis，重建版单进程放内存）。 */
+    private static final java.util.concurrent.ConcurrentHashMap<String, LockValue> LOCKS = new java.util.concurrent.ConcurrentHashMap<>();
+
     @Autowired
     private QuestionAnswerRepository qaRepository;
     @Autowired
@@ -52,22 +62,76 @@ public class UpdateQaQualityListener {
         }
         int updated = 0;
         for (QuestionAnswer qa : qaRepository.findAllById(event.getQaIds())) {
-            QaAttachInfo info = Optional.ofNullable(JsonUtils.fromJson(qa.getAttachInfo(), QaAttachInfo.class))
-                    .orElseGet(QaAttachInfo::new);
-            List<String> reasons = new ArrayList<>();
-            info.setQuality(calculate(qa, reasons));
-            info.setQualityReason(String.join("；", reasons));
-            info.setQualityTime(LocalDateTime.now());
-            // 只写 attach_info 一列（不动乐观锁版本），异步执行时不会与用户编辑冲突
-            qaRepository.updateAttachInfo(qa.getId(), JsonUtils.toJson(info), LocalDateTime.now());
-            if (entityManager.contains(qa)) {
-                // 同步调用且处于外层事务中时，让持久化上下文里的实体读到新值
-                entityManager.refresh(qa);
+            // 同一条问答同一时间只允许一个更新（原项目 Redis key = aderId_ideaId，10 秒过期），失败重试
+            String key = String.format("%s_%s", qa.getAccountId(), qa.getId());
+            String token = null;
+            try {
+                token = lock(key);
+                runWithRetry(() -> doUpdateQaQuality(qa));
+                updated++;
+            } catch (Exception ex) {
+                log.error("update qa quality failed, qaId: {}", qa.getId(), ex);
+            } finally {
+                unlock(key, token);
             }
-            updated++;
         }
         log.info("update qa quality finished, updated: {}", updated);
         return updated;
+    }
+
+    /** 等待锁释放（或过期）后加锁，返回本次加锁的标记。 */
+    public String lock(String key) throws InterruptedException {
+        String token = java.util.UUID.randomUUID().toString();
+        while (true) {
+            long now = System.currentTimeMillis();
+            LockValue mine = new LockValue(token, now + LOCK_MILLIS);
+            LockValue cur = LOCKS.compute(key, (k, v) -> v == null || v.expireAt() < now ? mine : v);
+            if (cur == mine) {
+                return token;
+            }
+            Thread.sleep(LOCK_WAIT_MILLIS);
+        }
+    }
+
+    public void unlock(String key, String token) {
+        if (token != null) {
+            LOCKS.computeIfPresent(key, (k, v) -> token.equals(v.token()) ? null : v);
+        }
+    }
+
+    public boolean isLocked(String key) {
+        LockValue v = LOCKS.get(key);
+        return v != null && v.expireAt() >= System.currentTimeMillis();
+    }
+
+    /** 失败重试（原项目 RetryUtils.runWithRetry），最多 {@value #MAX_RETRY} 次。 */
+    public static void runWithRetry(Runnable r) {
+        RuntimeException last = null;
+        for (int i = 0; i < MAX_RETRY; i++) {
+            try {
+                r.run();
+                return;
+            } catch (RuntimeException e) {
+                last = e;
+                log.warn("retry {} failed: {}", i + 1, e.getMessage());
+            }
+        }
+        throw last;
+    }
+
+    private void doUpdateQaQuality(QuestionAnswer qa) {
+        QaAttachInfo info = Optional.ofNullable(JsonUtils.fromJson(qa.getAttachInfo(), QaAttachInfo.class))
+                .orElseGet(QaAttachInfo::new);
+        List<String> reasons = new ArrayList<>();
+        info.setQuality(calculate(qa, reasons));
+        info.setQualityReason(String.join("；", reasons));
+        info.setQualityTime(LocalDateTime.now());
+        // 只写 attach_info 一列（不动乐观锁版本），异步执行时不会与用户编辑冲突
+        qaRepository.updateAttachInfo(qa.getId(), JsonUtils.toJson(info), LocalDateTime.now());
+        if (entityManager.contains(qa)) {
+            // 同步调用且处于外层事务中时，让持久化上下文里的实体读到新值
+            entityManager.refresh(qa);
+        }
     }
 
     int calculate(QuestionAnswer qa, List<String> reasons) {
