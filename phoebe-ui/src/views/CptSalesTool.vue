@@ -30,6 +30,7 @@
         </el-table-column>
         <el-table-column label="账户黑名单" width="100"><template #default="{ row }">{{ row.isHitAccountBlackList ? '是' : '否' }}</template></el-table-column>
         <el-table-column label="短词" width="80"><template #default="{ row }">{{ row.isNotShortKeywordsWhite ? '是' : '否' }}</template></el-table-column>
+        <el-table-column label="非法字符" width="80"><template #default="{ row }"><span :style="row.hasIllegalChar ? 'color:#f56c6c' : ''">{{ row.hasIllegalChar ? '有' : '无' }}</span></template></el-table-column>
       </el-table>
     </div>
   </div>

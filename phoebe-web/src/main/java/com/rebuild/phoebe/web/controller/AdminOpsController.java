@@ -106,6 +106,29 @@ public class AdminOpsController {
         return Result.ok(eventTrackRepository.findTop100ByOrderByIdDesc());
     }
 
+    @Autowired
+    private com.rebuild.phoebe.domain.service.cpt.CptPromotionService cptPromotionService;
+
+    @Operation(summary = "CPT 限时优惠列表")
+    @GetMapping("/cpt-promotions")
+    public Result<List<com.rebuild.phoebe.domain.entity.CptPromotion>> cptPromotions() {
+        return Result.ok(cptPromotionService.listAll());
+    }
+
+    @Operation(summary = "新建 CPT 限时优惠：discount 为 {\"type\":\"RATE\",\"value\":0.9} 或 {\"type\":\"MINUS\",\"value\":200}")
+    @PostMapping("/cpt-promotions")
+    public Result<com.rebuild.phoebe.domain.entity.CptPromotion> createCptPromotion(
+            @RequestBody com.rebuild.phoebe.domain.service.cpt.CptPromotionService.PromotionRequest req) {
+        return Result.ok(cptPromotionService.create(req));
+    }
+
+    @Operation(summary = "开关 CPT 限时优惠")
+    @PostMapping("/cpt-promotions/{id}/status")
+    public Result<com.rebuild.phoebe.domain.entity.CptPromotion> setCptPromotionStatus(
+            @PathVariable Long id, @RequestParam boolean status) {
+        return Result.ok(cptPromotionService.setStatus(id, status));
+    }
+
     // ------------------------------------------------------------------ 华表关键词黑名单
 
     @GetMapping("/decision-words")

@@ -116,6 +116,13 @@ public class CptQuestionLockService {
      * @param qaId 修改时为问题 id（排除自己已锁定的排期，并带上补量时段）；新建为 null
      */
     public LockPlan check(Plan plan, Long qaId, String question, boolean ignoreConflict) {
+        return check(plan, qaId, question, ignoreConflict, null);
+    }
+
+    /**
+     * @param moveFromQaId 转移问题时的来源问题：它锁定的时段不算冲突（原项目 moveFromIdeaId）
+     */
+    public LockPlan check(Plan plan, Long qaId, String question, boolean ignoreConflict, Long moveFromQaId) {
         CptSalesOrder order = orderOf(plan);
         if (order.getStatus() == CptOrderStatus.OFFLINE) {
             throw BizException.state(ErrorCode.CPT_ORDER_OFFLINE.getMsg() + "，不能修改问题");
@@ -150,7 +157,7 @@ public class CptQuestionLockService {
             biz.setStartDate(source.getStart());
             biz.setEndDate(source.getEnd());
             biz.setIgnoreConflict(ignoreConflict);
-            biz.setExcludeQaId(qaId);
+            biz.setExcludeQaId(qaId != null ? qaId : moveFromQaId);
             CheckResult<CptBizObject> r = cptCheckService.check(biz);
             if (!r.isPassed()) {
                 throw new BizException(CptCheckService.PARTIAL_CONFLICT, r.getError().getMsg());

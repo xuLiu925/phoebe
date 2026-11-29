@@ -26,8 +26,26 @@ public class LogMonitorConfig implements WebMvcConfigurer {
         return handler;
     }
 
+    /** 允许的请求来源前缀，逗号分隔；为空不检查（原项目 accessReferer）。 */
+    @Value("#{'${phoebe.web.access-referers:}'.split(',')}")
+    private java.util.List<String> accessReferers;
+    @Value("${phoebe.env:web}")
+    private String env;
+
+    @Bean
+    public org.springframework.web.servlet.HandlerInterceptor refererInterceptor() {
+        java.util.List<String> referers = accessReferers.stream().map(String::trim).filter(s -> !s.isEmpty()).toList();
+        if ("ut".equals(env) || referers.isEmpty()) {
+            org.slf4j.LoggerFactory.getLogger(getClass()).info("[Init RefererInterceptor] no referer check");
+            return new RefererInterceptor.NoRefererInterceptor();
+        }
+        org.slf4j.LoggerFactory.getLogger(getClass()).info("[Init RefererInterceptor] open referer check at {}", referers);
+        return new RefererInterceptor(referers);
+    }
+
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(phoebeMonitorLogHandler()).addPathPatterns("/api/**");
+        registry.addInterceptor(refererInterceptor()).addPathPatterns("/api/**");
     }
 }

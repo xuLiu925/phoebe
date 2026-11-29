@@ -19,8 +19,10 @@ import java.util.Set;
  * <p>
  * [P:A] 二价竞拍模式，CPC 计费；[P:C] 计费综合考虑排序中低于胜出广告主的其他广告主实际出价；
  * [P:B] 点击率越高展现位次越高（点击调权）。
- * 公式 [I]：score = 有效出价 × 质量度；计费 = min(有效出价, 下一名 score / 自身质量度 + 0.01)，不低于底价。
- * 同一账户只取最优一条 [I]。
+ * CPC 与 CPM 混排时统一按千次展现期望收益（eCPM）排序 [I]：
+ * CPC eCPM = 有效出价 × 预估点击率（基准点击率 × 质量度）× 1000；CPM eCPM = 有效千次展现出价。
+ * 计费 [I]：CPC = 下一名 eCPM 折算回单次点击价 + 0.01；CPM = 下一名 eCPM + 0.01（元/千次展现）；
+ * 都不超过自身有效出价、不低于各自底价。同一账户只取最优一条 [I]。
  */
 @Component
 @RequiredArgsConstructor
@@ -33,7 +35,7 @@ public class GspAuctionEngine implements AuctionEngine {
     public List<Candidate> run(List<Candidate> candidates, int slots) {
         List<Candidate> sorted = new ArrayList<>(candidates);
         for (Candidate c : sorted) {
-            c.setScore(c.getEffectiveBid().doubleValue() * c.getQuality());
+            c.setScore(ecpm(c, props.getBaseCtr()));
         }
         sorted.sort(Comparator.comparingDouble(Candidate::getScore).reversed()
                 .thenComparing(Candidate::getEffectiveBid, Comparator.reverseOrder())
@@ -49,14 +51,16 @@ public class GspAuctionEngine implements AuctionEngine {
                 c.setNote("同账户已有更优问答参与");
             }
         }
-        BigDecimal minPrice = props.getMinPrice();
         for (int i = 0; i < ranked.size(); i++) {
             Candidate c = ranked.get(i);
             c.setRank(i + 1);
+            boolean cpm = isCpm(c);
+            BigDecimal minPrice = cpm ? props.getCpmMinPrice() : props.getMinPrice();
             BigDecimal price;
             if (i + 1 < ranked.size()) {
-                Candidate next = ranked.get(i + 1);
-                price = BigDecimal.valueOf(next.getScore() / c.getQuality()).add(STEP);
+                double nextEcpm = ranked.get(i + 1).getScore();
+                double perUnit = cpm ? nextEcpm : nextEcpm / (c.getQuality() * props.getBaseCtr() * 1000);
+                price = BigDecimal.valueOf(perUnit).setScale(6, RoundingMode.HALF_UP).add(STEP);
             } else {
                 price = minPrice;
             }
@@ -71,5 +75,15 @@ public class GspAuctionEngine implements AuctionEngine {
             }
         }
         return all;
+    }
+
+    public static boolean isCpm(Candidate c) {
+        return "CPM".equals(c.getBillingType());
+    }
+
+    /** 千次展现期望收益。 */
+    public static double ecpm(Candidate c, double baseCtr) {
+        double bid = c.getEffectiveBid().doubleValue();
+        return isCpm(c) ? bid : bid * c.getQuality() * baseCtr * 1000;
     }
 }

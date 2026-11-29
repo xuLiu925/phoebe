@@ -99,9 +99,8 @@ public class CandidateLoader {
             List<String> reasons = new ArrayList<>(eligibility.qaBlockers(qa, unit));
             if (plan.getPlanType() == com.rebuild.phoebe.domain.enums.PlanType.CPT) {
                 reasons.add("CPT 计划不参与 CPC 竞价（只通过 CPT 订单展现）");
-            } else if (plan.getPlanType() == com.rebuild.phoebe.domain.enums.PlanType.CPM) {
-                reasons.add("CPM 计划按千次展现计费，重建版投放模拟未实现 CPM 竞价");
             }
+            boolean cpm = plan.getPlanType() == com.rebuild.phoebe.domain.enums.PlanType.CPM;
             reasons.addAll(planBlockers.computeIfAbsent(plan.getId(), id -> eligibility.planBlockers(plan, account, at)));
             if (com.rebuild.phoebe.domain.service.TargetingRules.ipExcluded(plan, ip)) {
                 reasons.add("网民 IP 已被计划排除");
@@ -112,8 +111,9 @@ public class CandidateLoader {
             BigDecimal bid = qa.getBid() != null ? qa.getBid() : unit.getBid();
             BigDecimal eBid = device == Device.MOBILE
                     ? bid.multiply(plan.getMobileBidRatio()).setScale(2, RoundingMode.HALF_UP) : bid;
-            if (eBid.compareTo(props.getMinPrice()) < 0) {
-                reasons.add("有效出价低于底价 " + props.getMinPrice());
+            BigDecimal floor = cpm ? props.getCpmMinPrice() : props.getMinPrice();
+            if (eBid.compareTo(floor) < 0) {
+                reasons.add((cpm ? "有效千次展现出价低于 CPM 底价 " : "有效出价低于底价 ") + floor);
             }
             if (!reasons.isEmpty()) {
                 Excluded ex = new Excluded();
@@ -139,6 +139,7 @@ public class CandidateLoader {
             c.setMatchType(mt);
             c.setBid(bid);
             c.setEffectiveBid(eBid);
+            c.setBillingType(cpm ? "CPM" : "CPC");
             c.setQuality(quality(qa.getId()));
             recall.getCandidates().add(c);
         }

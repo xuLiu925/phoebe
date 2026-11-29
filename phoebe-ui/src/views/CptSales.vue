@@ -17,7 +17,11 @@
             <el-table-column label="周期 × 份数" width="110"><template #default="{ row }">{{ row.periodDays }} 天 × {{ row.copies }} 份</template></el-table-column>
             <el-table-column label="可建问题数" width="100"><template #default="{ row }">{{ row.ideaLimitSize * row.copies }}（每份 {{ row.ideaLimitSize }}）</template></el-table-column>
             <el-table-column label="投放日期" width="190"><template #default="{ row }">{{ row.effectDate }} ~ {{ row.expireDate }}</template></el-table-column>
-            <el-table-column prop="totalPrice" label="总价（元）" width="100" />
+            <el-table-column label="总价（元）" width="150">
+              <template #default="{ row }">{{ row.totalPrice }}
+                <div v-if="row.promotionTitle" class="promo">{{ row.promotionTitle }}（原价 {{ (row.originalUnitPrice * row.copies).toFixed(2) }}）</div>
+              </template>
+            </el-table-column>
             <el-table-column prop="salesEmail" label="销售邮箱" min-width="140" />
             <el-table-column label="状态" width="80"><template #default="{ row }"><span :class="['st', ASK[row.status]?.c]">{{ ASK[row.status]?.t }}</span></template></el-table-column>
             <el-table-column label="操作" width="170" fixed="right">
@@ -62,7 +66,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="套餐" required>
-          <el-select v-model="af.packageCode" style="width:300px" @change="af.periodDays = pkg?.periods[0]?.days">
+          <el-select v-model="af.packageCode" style="width:300px" @change="onPackage">
             <el-option v-for="p in packages" :key="p.code" :label="p.name" :value="p.code" />
           </el-select>
         </el-form-item>
@@ -72,12 +76,17 @@
           </el-radio-group>
         </el-form-item>
         <el-form-item label="份数" required><el-input-number v-model="af.copies" :min="1" :max="100" /></el-form-item>
+        <el-form-item label="限时优惠">
+          <el-select v-model="af.promotionId" clearable placeholder="自动使用优先级最高的公开优惠" style="width:300px">
+            <el-option v-for="p in promos" :key="p.id" :value="p.id" :label="p.title + (p.hidden ? '（隐藏）' : '')" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="投放开始日期" required>
           <el-date-picker v-model="af.effectDate" type="date" value-format="YYYY-MM-DD" :disabled-date="d => d < today()" />
         </el-form-item>
         <el-form-item label="销售邮箱"><el-input v-model="af.salesEmail" style="width:300px" placeholder="华表冲突巡检邮件抄送" /></el-form-item>
         <el-form-item label="备注"><el-input v-model="af.remark" style="width:300px" /></el-form-item>
-        <el-form-item label="合计"><b>{{ askTotal }}</b>&nbsp;元，可建 {{ askLimit }} 个问题</el-form-item>
+        <el-form-item label="合计"><b>{{ askTotal }}</b>&nbsp;元<span v-if="promo" class="promo">&nbsp;（{{ promo.title }}，原价 {{ askOriginal }}）</span>，可建 {{ askLimit }} 个问题</el-form-item>
       </el-form>
       <template #footer><el-button @click="askDlg = false">取消</el-button><el-button type="primary" @click="createAsk">提交</el-button></template>
     </el-dialog>
@@ -128,10 +137,25 @@ const orders = ref([])
 const packages = ref([])
 const accounts = ref([])
 const askDlg = ref(false)
-const af = reactive({ accountId: null, packageCode: '', periodDays: null, copies: 1, effectDate: '', salesEmail: '', remark: '' })
+const af = reactive({ accountId: null, packageCode: '', periodDays: null, copies: 1, effectDate: '', salesEmail: '', remark: '', promotionId: null })
 const pkg = computed(() => packages.value.find(p => p.code === af.packageCode))
 const period = computed(() => pkg.value?.periods.find(p => p.days === af.periodDays))
-const askTotal = computed(() => period.value ? (Number(period.value.price) * af.copies).toFixed(2) : '—')
+const promos = ref([])
+const promo = computed(() => af.promotionId ? promos.value.find(p => p.id === af.promotionId) : promos.value.find(p => !p.hidden))
+const unitAfter = computed(() => {
+  if (!period.value) return 0
+  const price = Number(period.value.price)
+  if (!promo.value) return price
+  const d = JSON.parse(promo.value.discount)
+  return Math.max(0, d.type === 'RATE' ? Math.round(price * d.value * 100) / 100 : price - d.value)
+})
+const askTotal = computed(() => period.value ? (unitAfter.value * af.copies).toFixed(2) : '—')
+const askOriginal = computed(() => period.value ? (Number(period.value.price) * af.copies).toFixed(2) : '—')
+async function onPackage() {
+  af.periodDays = pkg.value?.periods[0]?.days
+  af.promotionId = null
+  promos.value = af.packageCode ? await http.get('/cpt/sales/promotions', { params: { packageCode: af.packageCode } }) : []
+}
 const askLimit = computed(() => period.value ? period.value.ideaLimitSize * af.copies : 0)
 const cur = ref(null)
 const schDlg = ref(false)
@@ -157,6 +181,7 @@ async function openAsk() {
   const t = today(); t.setDate(t.getDate() + 1)
   Object.assign(af, { accountId: auth.actingAccountId ? Number(auth.actingAccountId) : accounts.value[0]?.id, packageCode: packages.value[0]?.code,
     periodDays: packages.value[0]?.periods[0]?.days, copies: 1, effectDate: fmt(t), salesEmail: 'sales@example.com', remark: '' })
+  await onPackage()
   askDlg.value = true
 }
 async function createAsk() {
@@ -214,4 +239,5 @@ onMounted(load)
 .st.ok { color: #18a058; }
 .st.warn { color: #e6a23c; }
 .st.off { color: #909399; }
+.promo { color: #e6a23c; font-size: 12px; }
 </style>

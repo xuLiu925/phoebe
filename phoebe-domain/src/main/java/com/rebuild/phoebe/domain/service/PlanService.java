@@ -45,6 +45,8 @@ public class PlanService {
     private final OpLogService opLog;
     private final PlanFrontChainPublisher planFrontChainPublisher;
     private final com.rebuild.phoebe.domain.service.cpt.CptSalesService cptSalesService;
+    private final com.rebuild.phoebe.domain.service.whitelist.WhiteListService whiteListService;
+    private final com.rebuild.phoebe.domain.validate.PlanCheckService planCheckService;
 
     public List<PlanView> list(Long accountId) {
         Account account = accountRepository.findById(accountId).orElse(null);
@@ -71,13 +73,14 @@ public class PlanService {
     }
 
     @Transactional
-    @Evidence(level = EvidenceLevel.PUBLIC, source = "B", note = "一个账户下最多有100个计划")
+    @Evidence(level = EvidenceLevel.CONFIRMED, source = "B", note = "一个账户下最多有100个计划；原项目按计划类型分别计数，内部账户不限")
     public Plan create(PlanRequest req) {
         Long accountId = UserContext.requireAccountId();
-        long count = planRepository.countByAccountId(accountId);
-        if (count >= rules.getMaxPlansPerAccount()) {
-            throw BizException.limit("每个账户最多 " + rules.getMaxPlansPerAccount() + " 个计划");
-        }
+        com.rebuild.phoebe.domain.validate.dto.PlanBizObject biz = new com.rebuild.phoebe.domain.validate.dto.PlanBizObject();
+        biz.setAccountId(accountId);
+        biz.setPlanType(req.getPlanType() == null ? PlanType.CPC : req.getPlanType());
+        biz.setName(req.getName());
+        planCheckService.checkOrThrow(biz);
         Plan p = new Plan();
         p.setAccountId(accountId);
         apply(p, req);
@@ -101,6 +104,11 @@ public class PlanService {
     private void apply(Plan p, PlanRequest req) {
         if (p.getId() == null) {
             p.setPlanType(req.getPlanType() == null ? PlanType.CPC : req.getPlanType());
+            if (p.getPlanType() == PlanType.CPM
+                    && !whiteListService.isInWhiteList(p.getAccountId(), com.rebuild.phoebe.domain.enums.WhiteListType.CPM_WHITE_ACCOUNT)) {
+                // 新增 CPM 计划要检查白名单
+                throw BizException.state("当前账户未开通CPM投放权限");
+            }
             if (p.getPlanType() == PlanType.CPT) {
                 // 手动创建 CPT 计划：填充订单 id 和上下线日期
                 cptSalesService.bindPlan(p, req.getAskOrderId());
@@ -118,13 +126,15 @@ public class PlanService {
         if (req.getBudget() != null && req.getBudget().compareTo(rules.getBudgetMin()) < 0) {
             throw BizException.badRequest("计划日预算不能低于 " + rules.getBudgetMin() + " 元（或选择不限预算）");
         }
-        if (req.getMobileBidRatio().compareTo(rules.getMobileRatioMin()) < 0
-                || req.getMobileBidRatio().compareTo(rules.getMobileRatioMax()) > 0) {
+        boolean cpm = p.getPlanType() == PlanType.CPM;
+        if (!cpm && (req.getMobileBidRatio().compareTo(rules.getMobileRatioMin()) < 0
+                || req.getMobileBidRatio().compareTo(rules.getMobileRatioMax()) > 0)) {
             throw BizException.badRequest("移动出价比例需在 " + rules.getMobileRatioMin() + "~" + rules.getMobileRatioMax() + " 之间");
         }
         p.setName(name);
         p.setBudget(req.getBudget());
-        p.setMobileBidRatio(req.getMobileBidRatio());
+        // CPM 计划移动出价比例固定，不校验比例
+        p.setMobileBidRatio(cpm ? rules.getCpmFixedWiseRatio() : req.getMobileBidRatio());
         p.setRegions(req.getRegions() == null || req.getRegions().isEmpty() ? null
                 : req.getRegions().stream().map(String::trim).filter(s -> !s.isEmpty()).distinct().collect(Collectors.joining(",")));
         p.setMobilePhone(req.getMobilePhone() == null || req.getMobilePhone().isBlank() ? null : req.getMobilePhone().trim());

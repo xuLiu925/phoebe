@@ -14,7 +14,7 @@ public final class TextSimilarity {
         if (s == null) {
             return "";
         }
-        return s.replaceAll("[\\p{P}\\p{S}\\s]", "").toLowerCase();
+        return com.rebuild.phoebe.common.TextRules.normalizeKeyword(s);
     }
 
     /** 去掉疑问词等停用字后的核心串。 */

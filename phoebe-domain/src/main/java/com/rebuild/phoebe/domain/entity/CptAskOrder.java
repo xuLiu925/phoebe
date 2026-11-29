@@ -39,8 +39,13 @@ public class CptAskOrder extends BaseEntity {
     private Integer ideaLimitSize;
     private LocalDate effectDate;
     private LocalDate expireDate;
-    /** 每份价格。 */
+    /** 每份价格（优惠后）。 */
     private BigDecimal unitPrice;
+    /** 套餐原价（每份）。 */
+    private BigDecimal originalUnitPrice;
+    /** 使用的限时优惠。 */
+    private Long promotionId;
+    private String promotionTitle;
     private BigDecimal totalPrice;
     /** 销售邮箱：华表冲突巡检邮件抄送。 */
     private String salesEmail;

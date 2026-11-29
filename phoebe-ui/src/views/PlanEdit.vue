@@ -13,7 +13,7 @@
             <el-radio value="CPM">CPM（按千次展现）</el-radio>
             <el-radio value="CPT">CPT（包词包时段）</el-radio>
           </el-radio-group>
-          <span class="hint">创建后不能修改。CPM 最低出价为千次展现价；CPT 计划只通过 CPT 订单展现，不参与 CPC 竞价</span>
+          <span class="hint">创建后不能修改。CPM 出价为千次展现价（最低 5.00 元），需账户开通 CPM 投放权限；CPT 计划只通过 CPT 订单展现，不参与 CPC 竞价</span>
         </el-form-item>
         <el-form-item v-if="f.planType === 'CPT'" label="CPT 询价单：" required>
           <template v-if="id">
@@ -37,8 +37,11 @@
           <span class="hint">预算消耗完后当日停止展现</span>
         </el-form-item>
         <el-form-item label="移动出价比例：" required>
-          <el-input-number v-model="f.mobileBidRatio" :min="0.1" :max="10" :step="0.1" :precision="2" :controls="false" style="width:280px" />
-          <span class="hint">请输入0.10~10.00之间，保留2位小数的数值。移动端出价 = 出价 × 比例</span>
+          <template v-if="f.planType === 'CPM'"><span>1.00（CPM 计划固定）</span></template>
+          <template v-else>
+            <el-input-number v-model="f.mobileBidRatio" :min="0.1" :max="10" :step="0.1" :precision="2" :controls="false" style="width:280px" />
+            <span class="hint">请输入0.10~10.00之间，保留2位小数的数值。移动端出价 = 出价 × 比例</span>
+          </template>
         </el-form-item>
         <el-form-item label="设置推广电话：">
           <el-input v-model="f.mobilePhone" placeholder="电话" style="width:280px" />

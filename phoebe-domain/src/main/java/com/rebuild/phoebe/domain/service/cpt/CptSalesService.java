@@ -91,6 +91,8 @@ public class CptSalesService {
     @Autowired
     private CptQuestionLockService lockService;
     @Autowired
+    private CptPromotionService promotionService;
+    @Autowired
     private Guard guard;
     @Autowired
     private OpLogService opLog;
@@ -106,6 +108,8 @@ public class CptSalesService {
         private LocalDate effectDate;
         private String salesEmail;
         private String remark;
+        /** 限时优惠 id；为空时自动使用该套餐优先级最高的未隐藏有效优惠。 */
+        private Long promotionId;
     }
 
     @Data
@@ -151,8 +155,14 @@ public class CptSalesService {
         a.setIdeaLimitSize(period.getIdeaLimitSize());
         a.setEffectDate(req.getEffectDate());
         a.setExpireDate(req.getEffectDate().plusDays(period.getDays() - 1L));
-        a.setUnitPrice(period.getPrice());
-        a.setTotalPrice(period.getPrice().multiply(BigDecimal.valueOf(copies)));
+        // 限时优惠：按优惠配置计算每份价格
+        com.rebuild.phoebe.domain.entity.CptPromotion promotion = promotionService.resolve(pkg.getCode(), req.getPromotionId()).orElse(null);
+        BigDecimal unitPrice = CptPromotionService.apply(period.getPrice(), promotion);
+        a.setOriginalUnitPrice(period.getPrice());
+        a.setUnitPrice(unitPrice);
+        a.setPromotionId(promotion == null ? null : promotion.getId());
+        a.setPromotionTitle(promotion == null ? null : promotion.getTitle());
+        a.setTotalPrice(unitPrice.multiply(BigDecimal.valueOf(copies)));
         a.setSalesEmail(req.getSalesEmail() == null || req.getSalesEmail().isBlank() ? null : req.getSalesEmail().trim());
         a.setRemark(req.getRemark());
         a.setStatus(CptAskOrderStatus.ASKING);

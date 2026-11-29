@@ -52,6 +52,7 @@ public class SearchSimulator {
     private final StatService statService;
     private final SimulatorProperties props;
     private final com.rebuild.phoebe.simulator.cpt.CptService cptService;
+    private final com.rebuild.phoebe.simulator.billing.BillingService billingService;
     private final com.rebuild.phoebe.domain.service.EligibilityService eligibility;
     private final com.rebuild.phoebe.domain.repository.QuestionAnswerRepository qaRepository;
     private final com.rebuild.phoebe.domain.repository.UnitRepository unitRepository;
@@ -128,7 +129,7 @@ public class SearchSimulator {
             for (Candidate c : recall.getCandidates()) {
                 if (Objects.equals(c.getAccountId(), cpt.order.getAccountId())) {
                     c.setNote("该广告主已通过 CPT 包词展现");
-                    c.setScore(c.getEffectiveBid().doubleValue() * c.getQuality());
+                    c.setScore(com.rebuild.phoebe.simulator.auction.GspAuctionEngine.ecpm(c, props.getBaseCtr()));
                     ranked.add(c);
                 } else if (!c.isWon() && cpcSlots == 0 && c.getRank() != null && c.getRank() == 1) {
                     c.setNote("CPT 优先占位，CPC 无剩余广告位");
@@ -183,10 +184,15 @@ public class SearchSimulator {
             imp.setChargePrice(c.getChargePrice());
             imp.setQualityScore(BigDecimal.valueOf(c.getQuality()));
             imp.setMatchType(c.getMatchType());
-            imp.setBillingType("CPC");
+            imp.setBillingType(c.getBillingType());
             imp.setClicked(false);
             impressionRepository.save(imp);
-            statService.addQa(c.getQa(), req.getDevice(), req.getChannel(), req.getRegion(), LocalDate.now(), 1, 0, BigDecimal.ZERO);
+            if (com.rebuild.phoebe.simulator.auction.GspAuctionEngine.isCpm(c)) {
+                // CPM：展现即计费（千次展现价 / 1000，不足 0.01 元累计）
+                billingService.chargeCpmImpression(imp, c.getQa());
+            } else {
+                statService.addQa(c.getQa(), req.getDevice(), req.getChannel(), req.getRegion(), LocalDate.now(), 1, 0, BigDecimal.ZERO);
+            }
 
             Item it = new Item();
             it.setType("AD");
@@ -197,7 +203,7 @@ public class SearchSimulator {
             it.setQaId(c.getQaId());
             it.setMiddlePageId(c.getMiddlePageId());
             it.setAdvertiser(c.getAccountName());
-            it.setBillingType("CPC");
+            it.setBillingType(c.getBillingType());
             ads.add(it);
         }
 

@@ -33,6 +33,15 @@ public class CptSalesController {
         return Result.ok(cptSalesService.packages());
     }
 
+    private final com.rebuild.phoebe.domain.service.cpt.CptPromotionService cptPromotionService;
+
+    @Operation(summary = "套餐当前有效的限时优惠（按优先级排序；隐藏的优惠只对管理员可见）")
+    @GetMapping("/promotions")
+    public Result<List<com.rebuild.phoebe.domain.entity.CptPromotion>> promotions(@org.springframework.web.bind.annotation.RequestParam String packageCode) {
+        UserContext.CurrentUser u = UserContext.get();
+        return Result.ok(cptPromotionService.validPromotions(packageCode, u != null && u.role() == UserContext.Role.ADMIN));
+    }
+
     @Operation(summary = "询价单列表：广告主看自己的；管理员未代登录时看全部")
     @GetMapping("/ask-orders")
     public Result<List<CptAskOrder>> askOrders() {
