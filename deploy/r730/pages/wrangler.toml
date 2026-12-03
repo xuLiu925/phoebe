@@ -1,0 +1,9 @@
+# Phoebe 固定入口：Cloudflare Pages 项目 phoebe（https://phoebe-5v9.pages.dev）
+# 部署：在本目录执行 wrangler pages deploy
+name = "phoebe"
+pages_build_output_dir = "public"
+compatibility_date = "2026-11-01"
+
+[[kv_namespaces]]
+binding = "TUNNEL"
+id = "3deb4e5b16974f489e5a90754d7003ca"
