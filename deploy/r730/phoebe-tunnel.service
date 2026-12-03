@@ -1,0 +1,13 @@
+[Unit]
+Description=Phoebe 隧道守护：quick tunnel + 同步地址到 Pages 固定入口
+After=phoebe.service network-online.target
+Wants=phoebe.service
+
+[Service]
+EnvironmentFile=/data/phoebe/.env
+ExecStart=/bin/bash /data/phoebe/tunnel-sync.sh
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
