@@ -57,7 +57,8 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        # metrics 只给管理员（SecurityConfig），线程池指标：/actuator/metrics/executor.queued?tag=name:reportExecutor
+        include: health,info,metrics
   endpoint:
     health:
       # /actuator/health/liveness（进程活着）与 /actuator/health/readiness（可以接流量，含数据库检查）
@@ -105,6 +106,23 @@ phoebe:
     auto-approve: false
     # SYNC：审核后立即回写（默认）；TASK：与原项目一致，由定时任务 auditNotifyTask 回写
     writeback-mode: SYNC
+  # 报表明细与趋势并行查询（false = 串行，出问题时的开关）
+  report:
+    parallel: ${PHOEBE_REPORT_PARALLEL:true}
+  # 线程池（见 ThreadPoolConfig / ThreadPoolProperties）：全部有界队列
+  thread-pool:
+    async:
+      core-size: 4
+      max-size: 8
+      queue-capacity: 500
+    report:
+      core-size: 8
+      max-size: 16
+      queue-capacity: 200
+    alert:
+      core-size: 1
+      max-size: 1
+      queue-capacity: 1000
   # 业务规则（来源与证据等级见 PhoebeRules.java 与 docs/03-差异与不确定性清单.md）
   rules:
     max-plans-per-account: 100

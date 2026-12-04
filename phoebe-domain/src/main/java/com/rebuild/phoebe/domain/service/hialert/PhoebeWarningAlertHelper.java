@@ -6,6 +6,7 @@ import com.rebuild.phoebe.domain.repository.AlertRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -15,8 +16,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.Executor;
 
 /**
  * 告警帮助类（对应原项目 PhoebeWarningAlertHelper）。
@@ -28,11 +28,10 @@ import java.util.concurrent.Executors;
 @Slf4j
 @Component
 public class PhoebeWarningAlertHelper {
-    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "phoebe-alert");
-        t.setDaemon(true);
-        return t;
-    });
+    /** 有界单线程池（见 ThreadPoolConfig.alertExecutor）；原来的 newSingleThreadExecutor 队列无界，告警风暴时会堆积到 OOM。 */
+    @Autowired
+    @Qualifier("alertExecutor")
+    private Executor alertExecutor;
 
     @Autowired
     private AlertRepository alertRepository;
@@ -44,11 +43,11 @@ public class PhoebeWarningAlertHelper {
     private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
 
     public void asyncSendByType(HiAlertType type, String content) {
-        EXECUTOR.submit(() -> send(type, WarningLevel.NORMAL, content));
+        alertExecutor.execute(() -> send(type, WarningLevel.NORMAL, content));
     }
 
     public void asyncSend(WarningLevel level, String content) {
-        EXECUTOR.submit(() -> send(HiAlertType.DEFAULT, level, content));
+        alertExecutor.execute(() -> send(HiAlertType.DEFAULT, level, content));
     }
 
     /** 同步发送（定时任务结束前调用，保证进程退出前告警已落库）。 */

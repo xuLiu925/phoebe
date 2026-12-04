@@ -26,6 +26,10 @@ import com.rebuild.phoebe.domain.repository.PlanRepository;
 import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.repository.UnitRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -36,7 +40,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -56,6 +66,13 @@ public class ReportService {
     private final QuestionAnswerRepository qaRepository;
     private final MiddlePageRepository middlePageRepository;
     private final EntityManager entityManager;
+    /** 报表并行查询池（ThreadPoolConfig.reportExecutor）。 */
+    @Autowired
+    @Qualifier("reportExecutor")
+    private Executor reportExecutor;
+    /** 并行开关：关掉后完全退回串行（phoebe.report.parallel）。 */
+    @Value("${phoebe.report.parallel:true}")
+    private boolean parallel;
 
     /** 流量类型 [P:A 截图]：全部 / 知道 / 宝宝知道（不含app）/ 宝宝知道app。网页搜索流量计入“知道” [I]。 */
     public enum Flow { ALL, ZHIDAO, BAOBAO, BAOBAO_APP }
@@ -93,8 +110,10 @@ public class ReportService {
         result.put("from", f);
         result.put("to", t);
         if (level == Level.MIDDLE_PAGE) {
-            result.put("rows", middlePageRows(accountId, f, t, device, planId, ch, byRegion));
-            result.put("trend", mpTrend(accountId, f, t, device, planId, ch));
+            CompletableFuture<List<Map<String, Object>>> rowsF = submit(() -> middlePageRows(accountId, f, t, device, planId, ch, byRegion));
+            CompletableFuture<List<Map<String, Object>>> trendF = submit(() -> mpTrend(accountId, f, t, device, planId, ch));
+            result.put("rows", join(rowsF));
+            result.put("trend", join(trendF));
             return result;
         }
         String groupAttr = switch (level) {
@@ -104,9 +123,13 @@ public class ReportService {
             default -> "accountId";
         };
         StatFilter filter = new StatFilter(accountId, f, t, device, planId, unitId, ch);
-        List<Map<String, Object>> raw = aggregate(DailyStat.class, filter,
+        // 明细和趋势是两条互不依赖的聚合 SQL：并行执行，耗时取两者较大值而不是相加
+        CompletableFuture<List<Map<String, Object>>> rawF = submit(() -> aggregate(DailyStat.class, filter,
                 byRegion ? List.of(groupAttr, "region") : List.of(groupAttr), List.of("target_id", "region"),
-                DAILY_SUMS, false);
+                DAILY_SUMS, false));
+        CompletableFuture<List<Map<String, Object>>> trendF = submit(() -> aggregate(DailyStat.class, filter,
+                List.of("statDate"), List.of("stat_date"), DAILY_SUMS, true));
+        List<Map<String, Object>> raw = join(rawF);
         Set<Long> ids = raw.stream().map(r -> StatService.toLong(r.get("target_id"))).collect(Collectors.toSet());
         Map<Long, String> names = names(level, ids);
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -122,8 +145,7 @@ public class ReportService {
         rows.sort((a, b) -> ((BigDecimal) b.get("cost")).compareTo((BigDecimal) a.get("cost")));
         result.put("rows", rows);
 
-        List<Map<String, Object>> trendRaw = aggregate(DailyStat.class, filter, List.of("statDate"), List.of("stat_date"),
-                DAILY_SUMS, true);
+        List<Map<String, Object>> trendRaw = join(trendF);
         Map<String, Map<String, Object>> byDate = new LinkedHashMap<>();
         for (Map<String, Object> r : trendRaw) {
             byDate.put(String.valueOf(r.get("stat_date")), r);
@@ -145,6 +167,42 @@ public class ReportService {
         result.put("trend", trend);
         result.put("summary", metrics(null, "合计", ti, tc, tcost));
         return result;
+    }
+
+    /** 单条报表查询的最长等待时间：超时取消并提示缩小范围，不让请求线程无限挂着。 */
+    static final long QUERY_TIMEOUT_SECONDS = 30;
+
+    /**
+     * 提交一条报表查询。
+     * <p>
+     * 当前线程在事务里时<b>串行</b>执行：别的线程拿不到这个事务的连接，看不到本事务里还没提交的数据，
+     * 并行查出来的结果会和串行不一致（测试里先写统计再查报表就是这种情况）。
+     * 没有事务时（Web 请求的报表接口）交给 reportExecutor 并行。
+     */
+    private <T> CompletableFuture<T> submit(Supplier<T> query) {
+        if (!parallel || TransactionSynchronizationManager.isActualTransactionActive()) {
+            return CompletableFuture.completedFuture(query.get());
+        }
+        return CompletableFuture.supplyAsync(query, reportExecutor);
+    }
+
+    /** 等待结果；把 ExecutionException 拆开，业务异常原样抛出。 */
+    private static <T> T join(CompletableFuture<T> future) {
+        try {
+            return future.get(QUERY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException re) {
+                throw re;
+            }
+            throw new IllegalStateException(e.getCause());
+        } catch (TimeoutException e) {
+            // 只是不再等待结果；SQL 本身靠 aggregate() 里的 JDBC 查询超时终止
+            future.cancel(true);
+            throw BizException.state("报表查询超时，请缩小时间范围后重试");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw BizException.state("报表查询被中断");
+        }
     }
 
     /** 日报聚合指标：结果别名 → 实体属性（SUM）。 */
@@ -205,7 +263,11 @@ public class ReportService {
             q.orderBy(cb.asc(groups.get(0)));
         }
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (Tuple tuple : entityManager.createQuery(q).getResultList()) {
+        // JDBC 查询超时：CompletableFuture.cancel 不会中断正在执行的线程，SQL 会在数据库里继续跑；
+        // 设置语句超时后由驱动通知 MySQL 终止查询
+        for (Tuple tuple : entityManager.createQuery(q)
+                .setHint("jakarta.persistence.query.timeout", (int) (QUERY_TIMEOUT_SECONDS * 1000))
+                .getResultList()) {
             Map<String, Object> row = new LinkedHashMap<>();
             for (TupleElement<?> e : tuple.getElements()) {
                 row.put(e.getAlias(), tuple.get(e));
