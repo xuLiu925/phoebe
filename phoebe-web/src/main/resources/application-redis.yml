@@ -1,0 +1,18 @@
+# Redis 模式：分布式锁（质量分更新、CPT 词冲突检查）与名单缓存改用 Redis。
+# 用法：--spring.profiles.active=mysql,redis，连接参数用环境变量 REDIS_HOST / REDIS_PORT / REDIS_PASSWORD
+# 多实例部署（K8s 多副本）时必须开启，否则内存锁只在单个进程内有效。
+spring:
+  cache:
+    type: redis
+
+phoebe:
+  redis:
+    enabled: true
+
+# 就绪探针同时检查 Redis：Redis 连不上时摘掉流量，而不是带病接请求
+management:
+  endpoint:
+    health:
+      group:
+        readiness:
+          include: readinessState,db,redis

@@ -389,6 +389,7 @@ public class CptSalesService {
         biz.setEndDate(end);
         biz.setIgnoreConflict(Boolean.TRUE.equals(req.getIgnoreConflict()));
         biz.setExcludeQaId(qa.getId());
+        lockService.lockKeyword(biz.getKeywordNorm());
         CheckResult<CptBizObject> r = cptCheckService.check(biz);
         if (!r.isPassed()) {
             throw new BizException(CptCheckService.PARTIAL_CONFLICT, r.getError().getMsg());

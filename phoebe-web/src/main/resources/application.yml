@@ -1,5 +1,7 @@
 server:
   port: 8080
+  # 优雅停机：收到 SIGTERM（K8s 滚动发布、缩容）后不再接新请求，等进行中的请求处理完再退出
+  shutdown: graceful
   servlet:
     encoding:
       charset: UTF-8
@@ -8,6 +10,8 @@ server:
 spring:
   application:
     name: phoebe-rebuild
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
   profiles:
     # 默认 h2：零依赖内存库，每次启动重新建表并灌入演示数据。
     # 使用 MySQL：--spring.profiles.active=mysql（见 application-mysql.yml）
@@ -29,12 +33,56 @@ spring:
       encoding: UTF-8
       continue-on-error: false
 
+  # 缓存：默认进程内存；redis profile 切换为 Redis（见 application-redis.yml）
+  cache:
+    type: simple
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 2s
+      # 只用 RedisTemplate / 缓存，不用 Redis Repository（避免与 JPA 仓储混扫）
+      repositories:
+        enabled: false
+
   jpa:
     # 表结构以 db/schema.sql 为准，Hibernate 不建表、不校验
     hibernate:
       ddl-auto: none
     # 关闭 OSIV：实体只在服务层事务内受管，避免视图渲染阶段的懒加载与脏写
     open-in-view: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      # /actuator/health/liveness（进程活着）与 /actuator/health/readiness（可以接流量，含数据库检查）
+      probes:
+        enabled: true
+      show-details: never
+      group:
+        readiness:
+          include: readinessState,db
+  health:
+    # 默认不连 Redis；redis profile 打开
+    redis:
+      enabled: ${phoebe.redis.enabled}
+    readinessstate:
+      enabled: true
+    livenessstate:
+      enabled: true
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    name: phoebe-rebuild
+    java: ${java.version}
 
 springdoc:
   swagger-ui:
@@ -43,6 +91,9 @@ springdoc:
     path: /v3/api-docs
 
 phoebe:
+  # Redis 开关：false = 内存锁 + 内存缓存（单实例）；true = Redis 锁 + Redis 缓存（多实例部署），由 redis profile 打开
+  redis:
+    enabled: false
   jwt:
     # 演示用密钥，部署时务必通过环境变量 PHOEBE_JWT_SECRET 覆盖
     secret: ${PHOEBE_JWT_SECRET:phoebe-rebuild-demo-secret-please-change-0123456789}

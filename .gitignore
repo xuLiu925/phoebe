@@ -8,3 +8,4 @@ data/
 .claude/
 .tmp-mysql/
 .wrangler/
+deploy/k8s/secret.yaml

@@ -316,7 +316,12 @@ CREATE TABLE IF NOT EXISTS pb_daily_stat (
     clicks       BIGINT         NOT NULL DEFAULT 0,
     cost         DECIMAL(14, 2) NOT NULL DEFAULT 0,
     UNIQUE KEY uk_stat (stat_date, qa_id, device, channel, region),
-    KEY idx_stat_account (account_id, stat_date)
+    -- 报表：WHERE account_id = ? AND stat_date BETWEEN ... GROUP BY 维度
+    KEY idx_stat_account (account_id, stat_date),
+    -- 竞价时质量度取问答历史：WHERE qa_id = ?（没有它会全表扫描，见 docs/08）
+    KEY idx_stat_qa (qa_id),
+    -- 预算检查取计划当日消费：WHERE plan_id = ? AND stat_date = ?
+    KEY idx_stat_plan (plan_id, stat_date)
 );
 
 -- 中间页日报（不区分模块）[P:B]

@@ -1,0 +1,142 @@
+# Phoebe on Kubernetes（按 Amazon EKS 写；MySQL / Redis 用托管服务 RDS / ElastiCache，不在集群里跑有状态服务）
+# 应用：kubectl apply -k deploy/k8s
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: phoebe
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: phoebe-config
+  namespace: phoebe
+data:
+  # 多副本必须开 redis：质量分锁、CPT 词锁、名单缓存要跨 Pod 共享
+  SPRING_PROFILES_ACTIVE: mysql,redis
+  MYSQL_HOST: phoebe.xxxxxxxx.eu-central-1.rds.amazonaws.com
+  MYSQL_DB: phoebe
+  REDIS_HOST: phoebe.xxxxxx.cache.amazonaws.com
+  REDIS_PORT: "6379"
+  TZ: Asia/Shanghai
+  JAVA_OPTS: -XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: phoebe-web
+  namespace: phoebe
+  labels: {app: phoebe-web}
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: {app: phoebe-web}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0        # 发版时先起新 Pod、就绪后再下旧 Pod，不掉容量
+  template:
+    metadata:
+      labels: {app: phoebe-web}
+    spec:
+      terminationGracePeriodSeconds: 40   # > preStop 10s + 应用优雅停机 20s
+      securityContext:
+        runAsNonRoot: true
+      topologySpreadConstraints:          # 两个副本尽量分到不同可用区
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app: phoebe-web}
+      containers:
+        - name: web
+          image: phoebe:latest            # 由 kustomization.yaml 的 images 替换成 ECR 地址 + 版本号
+          ports:
+            - {name: http, containerPort: 8080}
+          envFrom:
+            - configMapRef: {name: phoebe-config}
+            - secretRef: {name: phoebe-secret}
+          resources:
+            requests: {cpu: 250m, memory: 768Mi}
+            limits: {memory: 1Gi}         # 不限 CPU，避免 JVM 启动期被 CFS 限流
+          # 启动慢（JPA 初始化）：startupProbe 通过之前不做存活检查，防止启动中被误杀
+          startupProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 5
+            failureThreshold: 36          # 最多等 3 分钟
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+          # 就绪 = 能接流量：包含数据库和 Redis 检查，依赖挂了先摘流量，不重启
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: http}
+            periodSeconds: 5
+            failureThreshold: 3
+          lifecycle:
+            preStop:                      # 等负载均衡把 Pod 摘掉后再停机，避免 502
+              exec:
+                command: ["sh", "-c", "sleep 10"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: phoebe-web
+  namespace: phoebe
+spec:
+  selector: {app: phoebe-web}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+# EKS：AWS Load Balancer Controller 根据 Ingress 创建 ALB
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: phoebe-web
+  namespace: phoebe
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/healthcheck-path: /actuator/health/readiness
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}]'
+spec:
+  ingressClassName: alb
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: phoebe-web
+                port: {name: http}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: phoebe-web
+  namespace: phoebe
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: phoebe-web
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 70}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: phoebe-web
+  namespace: phoebe
+spec:
+  minAvailable: 1                         # 节点维护 / 升级时至少保留 1 个副本
+  selector:
+    matchLabels: {app: phoebe-web}

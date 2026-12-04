@@ -1,0 +1,11 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - base.yaml
+  - cronjobs.yaml
+  # - secret.yaml        # 本地填好真实值后再打开，不提交
+images:
+  - name: phoebe
+    # CI 推送到 ECR 后改这里（或 kustomize edit set image phoebe=<ECR地址>:<git sha>）
+    newName: 123456789012.dkr.ecr.eu-central-1.amazonaws.com/phoebe
+    newTag: latest

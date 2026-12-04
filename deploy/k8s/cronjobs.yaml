@@ -1,0 +1,89 @@
+# 定时任务：对应原项目"同一个 jar、crontab 以 task 模式执行一次后退出"。
+# 上 K8s 后 crontab 换成 CronJob，镜像与 Web 相同，只是参数不同；任务失败退出码非 0，Job 记为失败。
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: check-huabiao-blacklist
+  namespace: phoebe
+spec:
+  schedule: "0 9 * * *"
+  timeZone: Asia/Shanghai
+  concurrencyPolicy: Forbid               # 上一次没跑完就跳过，不并发
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: task
+              image: phoebe:latest
+              args: ["--spring.profiles.active=mysql,redis,task", "task", "checkHuabiaoBlacklistForCptOrdersTask"]
+              envFrom:
+                - configMapRef: {name: phoebe-config}
+                - secretRef: {name: phoebe-secret}
+              resources:
+                requests: {cpu: 100m, memory: 512Mi}
+                limits: {memory: 768Mi}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: update-qa-quality
+  namespace: phoebe
+spec:
+  schedule: "30 2 * * *"
+  timeZone: Asia/Shanghai
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: task
+              image: phoebe:latest
+              args: ["--spring.profiles.active=mysql,redis,task", "task", "updateQaQualityTask", '{"daysBefore":7}']
+              envFrom:
+                - configMapRef: {name: phoebe-config}
+                - secretRef: {name: phoebe-secret}
+              resources:
+                requests: {cpu: 100m, memory: 512Mi}
+                limits: {memory: 768Mi}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: audit-notify
+  namespace: phoebe
+spec:
+  schedule: "*/5 * * * *"                 # 只在 phoebe.audit.writeback-mode=TASK 时需要
+  timeZone: Asia/Shanghai
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 240
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: task
+              image: phoebe:latest
+              args: ["--spring.profiles.active=mysql,redis,task", "task", "auditNotifyTask"]
+              envFrom:
+                - configMapRef: {name: phoebe-config}
+                - secretRef: {name: phoebe-secret}
+              resources:
+                requests: {cpu: 100m, memory: 512Mi}
+                limits: {memory: 768Mi}

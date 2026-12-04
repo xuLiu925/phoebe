@@ -11,6 +11,8 @@ import com.rebuild.phoebe.domain.entity.Plan;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.enums.CptOrderStatus;
 import com.rebuild.phoebe.domain.enums.PlanType;
+import com.rebuild.phoebe.domain.lock.DistributedLock;
+import com.rebuild.phoebe.domain.lock.TransactionalLocks;
 import com.rebuild.phoebe.domain.repository.CptOrderRepository;
 import com.rebuild.phoebe.domain.repository.CptSalesOrderRepository;
 import com.rebuild.phoebe.domain.repository.PlanRepository;
@@ -44,7 +46,8 @@ import java.util.Map;
  *   <li>[C] 问题数上限 = 套餐周期每份问题数 × 份数</li>
  *   <li>[C] 锁定后发送锁定时段埋点</li>
  * </ul>
- * 原项目锁定时段存 Redis（key 为清洗后的标题），重建版直接写排期表 pb_cpt_order。
+ * 原项目锁定时段存 Redis（key 为清洗后的标题），重建版直接写排期表 pb_cpt_order；
+ * "检查冲突 + 写排期"用按词的分布式锁串行化（{@link TransactionalLocks}，redis profile 下为 Redis 锁）。
  */
 @Slf4j
 @Service
@@ -62,6 +65,8 @@ public class CptQuestionLockService {
     private CptCheckService cptCheckService;
     @Autowired
     private EventTrackService eventTrackService;
+    @Autowired
+    private TransactionalLocks transactionalLocks;
 
     /** 一段待锁定的时段。 */
     @Data
@@ -148,6 +153,8 @@ public class CptQuestionLockService {
         LockPlan lockPlan = new LockPlan();
         lockPlan.setKeyword(question.trim());
         lockPlan.setKeywordNorm(TextRules.normalizeKeyword(question));
+        // 冲突检查 → 写排期 必须串行：按词加锁，事务提交后才释放（否则并发请求会把同一个词同一天卖给两家）
+        lockKeyword(lockPlan.getKeywordNorm());
         for (LockRange source : sources) {
             CptBizObject biz = new CptBizObject();
             biz.setAccountId(plan.getAccountId());
@@ -168,6 +175,16 @@ public class CptQuestionLockService {
         }
         log.info("qaId: {}, keyword: {}, lockRanges: {}", qaId, lockPlan.getKeywordNorm(), JsonUtils.toJson(lockPlan.getRanges()));
         return lockPlan;
+    }
+
+    /** CPT 词锁 key（原项目以清洗后的标题为 Redis key [C]）。 */
+    public static String keywordLockKey(String keywordNorm) {
+        return DistributedLock.KEY_PREFIX + "cpt-keyword:" + keywordNorm;
+    }
+
+    /** 给词加锁，持有到当前事务结束；必须在事务内调用。 */
+    public void lockKeyword(String keywordNorm) {
+        transactionalLocks.lockUntilTransactionEnd(keywordLockKey(keywordNorm));
     }
 
     /** 锁定问题的时段：先释放该问题原有排期，再按检查结果写入新排期。 */

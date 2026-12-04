@@ -1,7 +1,10 @@
 package com.rebuild.phoebe.web;
 
 import com.rebuild.phoebe.common.BizException;
+import com.rebuild.phoebe.common.TextRules;
 import com.rebuild.phoebe.common.UserContext;
+import com.rebuild.phoebe.domain.lock.DistributedLock;
+import com.rebuild.phoebe.domain.service.cpt.CptQuestionLockService;
 import com.rebuild.phoebe.domain.dto.PlanRequest;
 import com.rebuild.phoebe.domain.dto.QaRequest;
 import com.rebuild.phoebe.domain.dto.UnitRequest;
@@ -48,6 +51,7 @@ class CptSalesFlowTest extends TestSupport {
     @Autowired CptSalesOrderRepository orderRepository;
     @Autowired CptAskOrderRepository askOrderRepository;
     @Autowired AccountRepository accountRepository;
+    @Autowired DistributedLock distributedLock;
 
     private void asAdmin() {
         UserContext.set(new UserContext.CurrentUser(1L, "admin", UserContext.Role.ADMIN, null));
@@ -130,6 +134,9 @@ class CptSalesFlowTest extends TestSupport {
         assertThat(locks.get(0).getStartDate()).isEqualTo(effect);
         assertThat(locks.get(0).getEndDate()).isEqualTo(effect.plusDays(6));
         assertThat(locks.get(0).getSupplement()).isFalse();
+        // 冲突检查 + 写排期期间持有词锁，直到事务结束才释放（本测试方法是一个事务）
+        assertThat(distributedLock.isLocked(CptQuestionLockService.keywordLockKey(
+                TextRules.normalizeKeyword("眼霜CPT售卖流程测试怎么选？")))).isTrue();
 
         // 问题数上限 = 每份 1 个 × 2 份
         QuestionAnswer qa2 = qaService.create(unitId, qaReq("面部精华CPT售卖流程测试哪个好？"));

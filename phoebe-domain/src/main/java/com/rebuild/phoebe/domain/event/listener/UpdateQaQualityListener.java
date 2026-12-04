@@ -7,6 +7,7 @@ import com.rebuild.phoebe.domain.common.utils.JsonUtils;
 import com.rebuild.phoebe.domain.dto.QaAttachInfo;
 import com.rebuild.phoebe.domain.entity.QuestionAnswer;
 import com.rebuild.phoebe.domain.event.UpdateQaQualityEvent;
+import com.rebuild.phoebe.domain.lock.DistributedLock;
 import com.rebuild.phoebe.domain.repository.QuestionAnswerRepository;
 import com.rebuild.phoebe.domain.service.ContentChecker;
 import lombok.extern.slf4j.Slf4j;
@@ -16,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -35,12 +37,11 @@ public class UpdateQaQualityListener {
     static final long LOCK_WAIT_MILLIS = 100;
     static final int MAX_RETRY = 3;
 
-    private record LockValue(String token, long expireAt) {
-    }
+    /** 单条问答的更新锁：key = phoebe:lock:qa-quality:{aderId}_{ideaId}（原项目 Redis key = aderId_ideaId，10 秒过期 [C]）。 */
+    static final String LOCK_KEY_PREFIX = DistributedLock.KEY_PREFIX + "qa-quality:";
 
-    /** 单条问答的更新锁（原项目放在 Redis，重建版单进程放内存）。 */
-    private static final java.util.concurrent.ConcurrentHashMap<String, LockValue> LOCKS = new java.util.concurrent.ConcurrentHashMap<>();
-
+    @Autowired
+    private DistributedLock distributedLock;
     @Autowired
     private QuestionAnswerRepository qaRepository;
     @Autowired
@@ -62,7 +63,7 @@ public class UpdateQaQualityListener {
         }
         int updated = 0;
         for (QuestionAnswer qa : qaRepository.findAllById(event.getQaIds())) {
-            // 同一条问答同一时间只允许一个更新（原项目 Redis key = aderId_ideaId，10 秒过期），失败重试
+            // 同一条问答同一时间只允许一个更新（多实例部署时走 Redis 锁），失败重试
             String key = String.format("%s_%s", qa.getAccountId(), qa.getId());
             String token = null;
             try {
@@ -79,29 +80,24 @@ public class UpdateQaQualityListener {
         return updated;
     }
 
-    /** 等待锁释放（或过期）后加锁，返回本次加锁的标记。 */
+    /** 等待锁释放（或过期）后加锁，返回本次加锁的标记。key 不含前缀。 */
     public String lock(String key) throws InterruptedException {
-        String token = java.util.UUID.randomUUID().toString();
-        while (true) {
-            long now = System.currentTimeMillis();
-            LockValue mine = new LockValue(token, now + LOCK_MILLIS);
-            LockValue cur = LOCKS.compute(key, (k, v) -> v == null || v.expireAt() < now ? mine : v);
-            if (cur == mine) {
-                return token;
-            }
-            Thread.sleep(LOCK_WAIT_MILLIS);
+        String token = distributedLock.tryLock(LOCK_KEY_PREFIX + key, Duration.ofMillis(LOCK_MILLIS),
+                Duration.ofMillis(LOCK_MILLIS + LOCK_WAIT_MILLIS));
+        if (token == null) {
+            throw new IllegalStateException("wait qa quality lock timeout: " + key);
         }
+        return token;
     }
 
     public void unlock(String key, String token) {
         if (token != null) {
-            LOCKS.computeIfPresent(key, (k, v) -> token.equals(v.token()) ? null : v);
+            distributedLock.unlock(LOCK_KEY_PREFIX + key, token);
         }
     }
 
     public boolean isLocked(String key) {
-        LockValue v = LOCKS.get(key);
-        return v != null && v.expireAt() >= System.currentTimeMillis();
+        return distributedLock.isLocked(LOCK_KEY_PREFIX + key);
     }
 
     /** 失败重试（原项目 RetryUtils.runWithRetry），最多 {@value #MAX_RETRY} 次。 */

@@ -1,0 +1,86 @@
+# 本地 / 单机完整环境：Nginx → 应用（2 个实例）→ MySQL + Redis
+# 启动：docker compose up -d --build     访问：http://localhost:18080
+# 两个应用实例共用 Redis 锁和缓存，用来演示"多实例必须用分布式锁"。
+# 定时任务：docker compose run --rm task updateQaQualityTask
+name: phoebe
+
+x-app: &app
+  build: .
+  image: phoebe:local
+  environment:
+    SPRING_PROFILES_ACTIVE: mysql,redis
+    MYSQL_HOST: mysql
+    MYSQL_USER: root
+    MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-phoebe-demo}
+    REDIS_HOST: redis
+    PHOEBE_JWT_SECRET: ${PHOEBE_JWT_SECRET:-compose-demo-secret-change-me-0123456789abcdef}
+    JAVA_OPTS: -XX:MaxRAMPercentage=75 -Dfile.encoding=UTF-8
+  depends_on:
+    mysql:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  deploy:
+    resources:
+      limits:
+        memory: 768m
+
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-phoebe-demo}
+      MYSQL_DATABASE: phoebe
+      TZ: Asia/Shanghai
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app1:
+    <<: *app
+  app2:
+    <<: *app
+    # 第二个实例不重复执行建表 / 演示数据脚本
+    command: ["--spring.sql.init.mode=never", "--phoebe.seed-demo-stats=false"]
+    depends_on:
+      app1:
+        condition: service_healthy
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "127.0.0.1:18080:80"   # 只听本机；Docker 发布的端口会绕过 ufw
+    volumes:
+      - ./deploy/nginx/phoebe.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      app1:
+        condition: service_healthy
+
+  # 定时任务：与原项目 crontab 部署一致，跑一次就退出
+  task:
+    <<: *app
+    profiles: ["task"]
+    entrypoint: ["sh", "-c", "exec java $$JAVA_OPTS org.springframework.boot.loader.launch.JarLauncher --spring.profiles.active=mysql,redis,task task \"$$@\"", "--"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+volumes:
+  mysql-data:
+  redis-data:

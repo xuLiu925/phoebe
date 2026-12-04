@@ -18,8 +18,11 @@ public interface DailyStatRepository extends JpaRepository<DailyStat, Long>, Jpa
     /** 按唯一键累加；返回受影响行数（0 = 该行还不存在）。 */
     @Transactional
     @Modifying(flushAutomatically = true)
-    @Query("update DailyStat s set s.impressions = s.impressions + :impressions, s.clicks = s.clicks + :clicks, s.cost = s.cost + :cost "
-            + "where s.statDate = :date and s.qaId = :qaId and s.device = :device and s.channel = :channel and s.region = :region")
+    @Query("""
+            update DailyStat s
+               set s.impressions = s.impressions + :impressions, s.clicks = s.clicks + :clicks, s.cost = s.cost + :cost
+             where s.statDate = :date and s.qaId = :qaId and s.device = :device and s.channel = :channel and s.region = :region
+            """)
     int increment(@Param("date") LocalDate date, @Param("qaId") Long qaId, @Param("device") Device device,
                   @Param("channel") Channel channel, @Param("region") String region,
                   @Param("impressions") long impressions, @Param("clicks") long clicks, @Param("cost") BigDecimal cost);
